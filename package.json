@@ -1,0 +1,19 @@
+{
+  "name": "thuis-gerust-mvp",
+  "version": "1.0.0",
+  "description": "Thuis Gerust MVP (statische frontend + Supabase)",
+  "scripts": {
+    "test:db": "node tests/db/rls.test.mjs",
+    "test:unit": "node tests/unit/categorize.test.mjs",
+    "test:e2e": "node tests/e2e/flows.mjs",
+    "serve": "python3 -m http.server 8765",
+    "test:functions": "node tests/functions/intake.test.mjs"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "playwright-core": "1.49"
+  },
+  "private": true
+}

@@ -1,0 +1,8 @@
+# Minimale Supabase CLI-configuratie (de rest gebruikt de standaardwaarden).
+project_id = "thuis-gerust-mvp"
+
+[functions.intake]
+verify_jwt = true
+
+[functions.notify-email]
+verify_jwt = false

@@ -113,3 +113,31 @@ ul.plain li:first-child{border-top:none}
 .no-call{font-size:17px;color:var(--ink-2);margin:-4px 0 10px}
 .demohint{font-size:12.5px}
 .demobar-demo .linkbtn{margin-left:6px;color:#6b4a05;font-weight:700}
+
+/* Laptop/desktop: het gsm-kader van de oudere houdt altijd zijn gsm-verhouding (412 × 844).
+   Op lagere schermen (bv. laptop met 125–150% schaling) wordt het evenredig verkleind in plaats van platgedrukt. */
+@media (min-width: 768px) and (min-height: 460px) {
+  .senior-stage{align-items:safe center;justify-content:safe center;overflow:auto;padding:16px;
+    background:radial-gradient(1200px 600px at 50% -10%,#ece6f8 0%,rgba(236,230,248,0) 60%),var(--bg)}
+  .phone{flex:none;width:412px;height:844px;max-height:none;border-radius:52px;border:11px solid #1b1a1f;
+    box-shadow:var(--shadow-lg), inset 0 0 0 2px #3a3842;overflow:hidden;
+    zoom:min(1, calc((100dvh - 72px) / 844px), calc((100vw - 40px) / 412px))}
+  .phone::before{content:"";position:absolute;top:9px;left:50%;transform:translateX(-50%);width:112px;height:28px;border-radius:999px;background:#1b1a1f;z-index:30}
+  .phone-screen{padding-top:42px}
+  .phone.chat-mode .chat-head{padding-top:42px}
+}
+/* Noodscherm: past ook op een laag laptopscherm, zonder dat de waarschuwing onderaan wegvalt */
+@media (min-width: 768px) and (max-height: 760px) {
+  .overlay-screen{padding:14px 18px;font-size:19px}
+  .overlay-screen h1{font-size:30px;margin:2px 0}
+  .overlay-screen p{margin:5px 0}
+  .big-112{min-height:100px;font-size:40px;margin:10px 0}
+  .alarmbtn{min-height:64px;font-size:22px;margin:8px 0}
+  .disclaimer{font-size:15px;margin:8px 0}
+}
+/* Planbord van het team: alle 6 kolommen passen op een laptopscherm zonder dat de laatste kolom afgesneden wordt.
+   Is er te weinig plaats, dan wordt het bord evenredig verkleind in plaats van horizontaal afgesneden. */
+@media (min-width: 861px) {
+  .board-wrap{container-type:inline-size}
+  .board.cols6{zoom:min(1, calc(100cqw / 1260px))}
+}

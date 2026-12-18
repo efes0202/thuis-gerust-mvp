@@ -111,3 +111,5 @@ ul.plain li:first-child{border-top:none}
 .f-card{min-width:0}
 @media (max-width:600px){.page-head{flex-wrap:wrap;gap:10px}.req-row{flex-wrap:wrap}.appr{flex-direction:column;align-items:flex-start}}
 .no-call{font-size:17px;color:var(--ink-2);margin:-4px 0 10px}
+.demohint{font-size:12.5px}
+.demobar-demo .linkbtn{margin-left:6px;color:#6b4a05;font-weight:700}

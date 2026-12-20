@@ -33,7 +33,7 @@ export async function createSupabaseApi(cfg) {
       const q = (t, sel = '*', order = 'created_at', asc = false, limit = 500) =>
         sb.from(t).select(sel).order(order, { ascending: asc }).limit(limit).then(must);
       const coord = profile.role === 'coordinator';
-      const [org, households, requests, approvals, events, emergencies, billing, profiles, invitations, codes] = await Promise.all([
+      const [org, households, requests, approvals, events, emergencies, billing, profiles, invitations, codes, partners, partnerBlocks, partnerConfirmations] = await Promise.all([
         sb.from('organisations').select('*').maybeSingle().then(must),
         q('households', '*', 'name', true),
         q('requests'), q('approvals'), q('events', '*', 'created_at', false, 200),
@@ -41,18 +41,23 @@ export async function createSupabaseApi(cfg) {
         q('monthly_billing', '*', 'month', false),
         q('profiles', 'id, organisation_id, household_id, role, full_name, email, created_at', 'created_at', true),
         coord ? q('invitations') : Promise.resolve([]),
-        coord ? q('pairing_codes') : Promise.resolve([])
+        coord ? q('pairing_codes') : Promise.resolve([]),
+        coord ? q('partners', '*', 'name', true).catch(() => []) : Promise.resolve([]),
+        coord ? q('partner_availability_blocks', '*', 'day_of_week', true).catch(() => []) : Promise.resolve([]),
+        coord ? q('partner_confirmations', '*', 'created_at', false).catch(() => []) : Promise.resolve([])
       ]);
-      return { org, households, requests, approvals, events, emergencies, billing, profiles, invitations, codes };
+      return { org, households, requests, approvals, events, emergencies, billing, profiles, invitations, codes, partners, partnerBlocks, partnerConfirmations };
     },
-    async createRequest({ household_id, category, text, audio }) {
+    async createRequest({ household_id, category, text, audio, preferred_slots }) {
       let audio_path = null;
       if (audio) {
         const ext = (audio.type || '').includes('mp4') ? 'm4a' : (audio.type || '').includes('ogg') ? 'ogg' : 'webm';
         audio_path = household_id + '/' + crypto.randomUUID() + '.' + ext;
         must(await sb.storage.from('voice').upload(audio_path, audio, { contentType: audio.type || 'audio/webm' }));
       }
-      const row = must(await sb.from('requests').insert({ household_id, category: category || 'anders', text: text || null, audio_path }).select().single());
+      const payload = { household_id, category: category || 'anders', text: text || null, audio_path };
+      if (Array.isArray(preferred_slots) && preferred_slots.length) payload.preferred_slots = preferred_slots.slice(0, 2);
+      const row = must(await sb.from('requests').insert(payload).select().single());
       this.runIntake(row.id).catch(() => {}); // voorstel op de achtergrond; mag mislukken
       return row;
     },
@@ -71,6 +76,26 @@ export async function createSupabaseApi(cfg) {
     async createPairingCode(household_id) { return must(await sb.rpc('create_pairing_code', { p_household: household_id })); },
     async removeProfile(id) { must(await sb.from('profiles').delete().eq('id', id)); },
     async saveBilling(b) { return must(await sb.from('monthly_billing').upsert(b, { onConflict: 'household_id,month' }).select().single()); },
+    async createPartner(partner) { return must(await sb.from('partners').insert(partner).select().single()); },
+    async updatePartner(id, patch) { return must(await sb.from('partners').update(patch).eq('id', id).select().single()); },
+    async deletePartner(id) { must(await sb.from('partners').delete().eq('id', id)); },
+    async createPartnerBlock(b) { return must(await sb.from('partner_availability_blocks').insert(b).select().single()); },
+    async updatePartnerBlock(id, patch) { return must(await sb.from('partner_availability_blocks').update(patch).eq('id', id).select().single()); },
+    async deletePartnerBlock(id) { must(await sb.from('partner_availability_blocks').delete().eq('id', id)); },
+    async createPartnerConfirmation({ request_id, partner_id, proposed_slots, job_summary, duration_min }) {
+      return must(await sb.rpc('create_partner_confirmation', {
+        p_request: request_id, p_partner: partner_id, p_proposed_slots: proposed_slots,
+        p_job_summary: job_summary || null, p_duration_min: duration_min || 60
+      }));
+    },
+    async getPartnerConfirmation(token) {
+      return must(await sb.rpc('get_partner_confirmation', { p_token: token }));
+    },
+    async respondPartnerConfirmation(token, action, slot, note) {
+      return must(await sb.rpc('respond_partner_confirmation', {
+        p_token: token, p_action: action, p_slot: slot || null, p_note: note || null
+      }));
+    },
     async addNote(organisation_id, household_id, message) {
       return must(await sb.from('events').insert({ organisation_id, household_id, kind: 'notitie', message, audience: 'team' }).select().single());
     },
@@ -78,7 +103,7 @@ export async function createSupabaseApi(cfg) {
     async runIntake(request_id) { return must(await sb.functions.invoke('intake', { body: { request_id } })); },
     subscribe(cb) {
       const ch = sb.channel('thuis-gerust-live');
-      for (const table of ['requests', 'approvals', 'events', 'emergency_events', 'monthly_billing', 'households'])
+      for (const table of ['requests', 'approvals', 'events', 'emergency_events', 'monthly_billing', 'households', 'partners', 'partner_availability_blocks', 'partner_confirmations'])
         ch.on('postgres_changes', { event: '*', schema: 'public', table }, (p) => cb(table, p));
       ch.subscribe();
       return () => sb.removeChannel(ch);

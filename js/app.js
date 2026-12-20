@@ -1,6 +1,7 @@
 // Thuis Gerust MVP – frontend zonder build-stap. Werkt met Supabase (config.js) of in testmodus (?mock=1).
-import { STATUSES, STATUS_LABEL, STATUS_COLOR, CATEGORIES, CAT_LABEL, canMoveTo, needsApproval, isApproved,
-  limitOf, eur, monthKey, monthStart, monthSpend, num } from './rules.js';
+import { STATUSES, STATUS_LABEL, STATUS_COLOR, CATEGORIES, CAT_LABEL, WEEKDAYS, WEEKDAY_LABEL, CONFIRM_STATUS_LABEL,
+  canMoveTo, canRequestPartnerConfirmation, needsApproval, isApproved,
+  limitOf, eur, monthKey, monthStart, monthSpend, num, buildIcs } from './rules.js';
 
 const cfg = window.THUIS_GERUST_CONFIG || {};
 const params = new URLSearchParams(location.search);
@@ -22,7 +23,8 @@ function writeDemo(role) { try { if (role) sessionStorage.setItem(DEMO_KEY, role
 const S = { user: null, profile: null, data: null };
 const ui = {
   senior: 'home', askCat: null, sent: null, famTab: 'overzicht', page: 'bord', drawer: null, month: monthKey(new Date()),
-  loginStep: 'email', loginEmail: '', hhFilter: '', q: '', lastCode: null, sos: null, rec: null
+  loginStep: 'email', loginEmail: '', hhFilter: '', q: '', lastCode: null, sos: null, rec: null,
+  editPartner: null, editBlock: null
 };
 
 // ---------- iconen (zelfde lijnstijl als de demo) ----------
@@ -48,6 +50,8 @@ const SVG = {
   users: I('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>'),
   euro: I('<path d="M17 6.5A7 7 0 1 0 17 17.5"/><path d="M4 10.5h9M4 13.5h9"/>'),
   board: I('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
+  partner: I('<circle cx="12" cy="7" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M16.5 11.5l2 2 3.5-3.5"/>'),
+  link: I('<path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.5 5.4"/><path d="M14 11a5 5 0 0 0-7.07 0L4.8 13.12a5 5 0 0 0 7.07 7.07l1.6-1.6"/>'),
   play: I('<path d="M7 4.5v15l12-7.5z"/>'),
   stop: I('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
   tablet: I('<rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M11 18.5h2"/>'),
@@ -75,7 +79,33 @@ async function act(fn, okMsg) {
 const pill = (s) => '<span class="pill st-' + s + '">' + esc(STATUS_LABEL[s] || s) + '</span>';
 
 // ---------- opstart ----------
+function hasSupabaseConfig() {
+  return !!(cfg.SUPABASE_URL && !/JOUW-PROJECT/.test(cfg.SUPABASE_URL) && cfg.SUPABASE_ANON_KEY && !/JOUW-ANON-KEY/.test(cfg.SUPABASE_ANON_KEY));
+}
+function confirmUrl(token) {
+  const u = new URL(location.origin + location.pathname);
+  if (MOCK || api?.mode === 'mock') u.searchParams.set('mock', '1');
+  u.searchParams.set('confirm', token);
+  return u.toString();
+}
+function latestConf(requestId) {
+  const list = (S.data?.partnerConfirmations || []).filter((c) => c.request_id === requestId && c.status !== 'ingetrokken');
+  return list[0] || null;
+}
+
 async function boot() {
+  const confirmToken = params.get('confirm');
+  if (confirmToken) {
+    if (MOCK || confirmToken.startsWith('demo-') || !hasSupabaseConfig()) {
+      const m = await import('./api-mock.js');
+      api = m.createMockApi();
+    } else {
+      try { const m = await import('./api-supabase.js'); api = realApi = await m.createSupabaseApi(cfg); }
+      catch (e) { app.innerHTML = '<div class="center-card"><div class="login-card"><h1>Kan bevestigingspagina niet laden</h1><p>' + esc(e.message) + '</p></div></div>'; return; }
+    }
+    await renderPublicConfirm(confirmToken);
+    return;
+  }
   if (MOCK) {
     const m = await import('./api-mock.js');
     api = m.createMockApi();
@@ -294,6 +324,9 @@ function seniorAsk() {
   const cats = ['IT', 'kapper', 'klusjes', 'vervoer', 'poetsen', 'anders'];
   return subHead('Wat heb je nodig?') + '<div class="cat-grid">' + cats.map((c) => '<button class="cat-btn' + (ui.askCat === c ? ' on' : '') + '" data-cat="' + c + '" aria-pressed="' + (ui.askCat === c) + '"><span class="ico">' + CAT_ICON[c] + '</span>' + esc(CAT_LABEL[c]) + '</button>').join('') + '</div>' +
     '<label class="big-fld"><span>Vertel kort wat er is</span><textarea id="askText" rows="3" maxlength="2000" placeholder="Bijvoorbeeld: mijn printer drukt niet meer af"></textarea></label>' +
+    '<details class="pref-details"><summary>Wanneer past het best? (optioneel, max. 2 momenten)</summary>' +
+    '<div class="pref-grid"><label class="fld"><span>Voorkeursmoment 1</span><input id="pref1" type="datetime-local"></label>' +
+    '<label class="fld"><span>Voorkeursmoment 2</span><input id="pref2" type="datetime-local"></label></div></details>' +
     '<button class="big-btn primary" id="askSend">Verstuur mijn vraag</button>';
 }
 function bindAsk() {
@@ -302,7 +335,10 @@ function bindAsk() {
     const text = document.getElementById('askText').value.trim();
     if (!text && !ui.askCat) return toast('Kies wat je nodig hebt of typ je vraag');
     e.target.disabled = true;
-    const r = await act(() => api.createRequest({ household_id: S.profile.household_id, category: ui.askCat || 'anders', text: text || ('Vraag: ' + CAT_LABEL[ui.askCat]) }));
+    const p1 = document.getElementById('pref1')?.value;
+    const p2 = document.getElementById('pref2')?.value;
+    const preferred_slots = [p1, p2].filter(Boolean).map((v) => ({ start: new Date(v).toISOString() }));
+    const r = await act(() => api.createRequest({ household_id: S.profile.household_id, category: ui.askCat || 'anders', text: text || ('Vraag: ' + CAT_LABEL[ui.askCat]), preferred_slots }));
     if (r) { ui.senior = 'sent'; render(); } else e.target.disabled = false;
   };
 }
@@ -466,9 +502,11 @@ function eventList(evs) {
 function renderCoord() {
   const p = S.profile, d = S.data;
   const open = d.requests.filter((r) => r.status === 'nieuw').length;
-  const nav = [['bord', SVG.board, 'Planbord', open], ['huishoudens', SVG.users, 'Huishoudens', d.households.length], ['facturatie', SVG.euro, 'Facturatie', ''], ['meldingen', SVG.bell, 'Meldingen', unseenCount() || '']];
+  const activePartners = (d.partners || []).filter((x) => x.active).length;
+  const nav = [['bord', SVG.board, 'Planbord', open], ['partners', SVG.partner, 'Partners', activePartners], ['huishoudens', SVG.users, 'Huishoudens', d.households.length], ['facturatie', SVG.euro, 'Facturatie', ''], ['meldingen', SVG.bell, 'Meldingen', unseenCount() || '']];
   let main = '';
-  if (ui.page === 'huishoudens') main = coordHouseholds();
+  if (ui.page === 'partners') main = coordPartners();
+  else if (ui.page === 'huishoudens') main = coordHouseholds();
   else if (ui.page === 'facturatie') main = coordBilling();
   else if (ui.page === 'meldingen') main = '<div class="topbar"><h1>Meldingen</h1></div><div class="tcontent"><section class="f-card"><div class="stack row"><select id="noteHh" aria-label="Huishouden">' + d.households.map((h) => '<option value="' + h.id + '">' + esc(h.senior_name + ' · ' + h.name) + '</option>').join('') + '</select><input id="noteTxt" maxlength="500" placeholder="Interne notitie (alleen zichtbaar voor het team)"><button class="dbtn small" id="noteAdd">Notitie</button></div>' + eventList(d.events) + '</section></div>';
   else main = coordBoard();
@@ -479,6 +517,7 @@ function renderCoord() {
   app.querySelectorAll('[data-page]').forEach((b) => b.onclick = () => { ui.page = b.dataset.page; ui.drawer = null; if (ui.page === 'meldingen') markSeen(); render(); });
   document.getElementById('logout').onclick = () => logout();
   if (ui.page === 'bord') bindBoard();
+  if (ui.page === 'partners') bindPartners();
   if (ui.page === 'huishoudens') bindHouseholds();
   if (ui.page === 'facturatie') bindBilling();
   if (ui.page === 'meldingen') document.getElementById('noteAdd').onclick = () => { const t = document.getElementById('noteTxt').value.trim(); if (t) act(() => api.addNote(S.profile.organisation_id, document.getElementById('noteHh').value, t), 'Notitie bewaard'); };
@@ -514,13 +553,21 @@ function card(r) {
   const showSug = sug && sug.category && sug.category !== r.category;
   let badge = '';
   if (needsApproval(r, h)) badge = isApproved(r) ? '<span class="tag ok">Goedgekeurd ' + eur(r.approved_amount) + '</span>' : '<span class="tag wait">Boven limiet: goedkeuring nodig</span>';
+  const conf = latestConf(r.id);
+  let confBadge = '';
+  if (conf) {
+    if (conf.status === 'wacht_op_partner') confBadge = '<span class="tag p-wait">Wacht op partner: ' + esc(conf.partner_name) + '</span>';
+    else if (conf.status === 'geaccepteerd') confBadge = '<span class="tag ok">Partner bevestigd: ' + esc(conf.partner_name) + '</span>';
+    else if (conf.status === 'geweigerd') confBadge = '<span class="tag p-refused">Partner geweigerd (' + esc(conf.partner_name) + ')</span>';
+    else if (conf.status === 'ander_moment') confBadge = '<span class="tag p-alt">Ander moment: ' + esc(fmtDT(conf.alternative_slot)) + '</span>';
+  }
   return '<article class="kcard" draggable="true" data-id="' + r.id + '" tabindex="0">' +
     '<div class="kc-top"><span class="chip c-' + esc(r.category) + '">' + CAT_ICON[r.category] + ' ' + esc(CAT_LABEL[r.category]) + '</span>' + (r.audio_path ? '<span class="chip-src">' + SVG.mic + ' spraak</span>' : '') + (r.is_example ? '<span class="chip-src">voorbeeld</span>' : '') + '</div>' +
     '<div class="kc-text">' + esc(r.text || 'Spraakbericht – nog te beluisteren') + '</div>' +
     (showSug ? '<div class="chip-src sug">' + SVG.sparkle + ' Voorstel: ' + esc(CAT_LABEL[sug.category]) + ' (' + esc(sug.method) + ')</div>' : '') +
     (sug?.urgent ? '<div class="tag urgent">mogelijk dringend</div>' : '') +
     '<div class="kc-foot"><span class="kc-who"><b>' + esc(h.senior_name || '') + '</b><span>· ' + esc(h.neighbourhood || '') + '</span></span>' + (num(r.quote_amount) !== null ? '<b class="amt">' + eur(r.quote_amount) + '</b>' : '') + '</div>' +
-    (r.partner_name || r.scheduled_at ? '<div class="kc-due">' + SVG.cal + ' ' + esc([r.partner_name, r.scheduled_at ? fmtDT(r.scheduled_at) : ''].filter(Boolean).join(' · ')) + '</div>' : '') + badge +
+    (r.partner_name || r.scheduled_at ? '<div class="kc-due">' + SVG.cal + ' ' + esc([r.partner_name, r.scheduled_at ? fmtDT(r.scheduled_at) : ''].filter(Boolean).join(' · ')) + '</div>' : '') + badge + confBadge +
     '<div class="kc-actions"><select data-move="' + r.id + '" aria-label="Verplaats naar"><option value="">Verplaats naar…</option>' + STATUSES.filter((s) => s !== r.status).map((s) => '<option value="' + s + '">' + esc(STATUS_LABEL[s]) + '</option>').join('') + '</select><button class="mv next" data-open="' + r.id + '">Open</button></div></article>';
 }
 async function tryMove(id, to) {
@@ -558,6 +605,7 @@ function drawer() {
   return '<div class="drawer-bg" id="drawerBg"></div><aside class="drawer" role="dialog" aria-label="Aanvraag"><div class="dr-head"><div><b>' + esc(h.senior_name) + '</b> · ' + esc(h.name) + '<br><span class="muted">Gevraagd ' + esc(fmtDT(r.created_at)) + (r.created_by ? ' door ' + esc(profName(r.created_by) || 'onbekend') : '') + '</span></div><button class="dbtn ghost small" id="drClose" aria-label="Sluiten">✕</button></div>' +
     '<div class="dr-body">' + pill(r.status) +
     '<p class="dr-text">' + esc(r.text || '(geen tekst – spraakbericht)') + '</p>' +
+    (Array.isArray(r.preferred_slots) && r.preferred_slots.length ? '<div class="pref-box"><b>Voorkeursmomenten (familie/oudere):</b> ' + r.preferred_slots.map((s) => '<span class="tag">' + esc(fmtDT(s.start || s)) + '</span>').join(' ') + '</div>' : '') +
     (r.audio_path ? '<div class="dr-audio" id="drAudio"><span class="muted">Spraakbericht laden…</span></div>' : '') +
     '<div class="sug-box"><div class="sug-h">' + SVG.sparkle + ' Intake-voorstel</div>' +
     (sug ? '<p><b>' + esc(CAT_LABEL[sug.category] || sug.category) + '</b> · ' + esc(sug.method === 'ai' ? 'AI' : sug.method) + (sug.summary ? '<br><span class="muted">' + esc(sug.summary) + '</span>' : '') + (sug.transcript ? '<br><i>“' + esc(sug.transcript) + '”</i>' : '') + (sug.notes?.length ? '<br><span class="tag wait">' + esc(sug.notes.join(' · ')) + '</span>' : '') + '</p>' +
@@ -577,12 +625,13 @@ function drawer() {
     (r.status !== 'ingepland' ? '<button class="dbtn secondary" data-to="ingepland">Inplannen</button>' : '') +
     (r.status === 'ingepland' ? '<button class="dbtn secondary" data-to="klaar">Klaar</button>' : '') +
     (r.status !== 'doorverwezen' ? '<button class="dbtn ghost" data-to="doorverwezen">Doorverwijzen</button>' : '') + '</div>' +
+    drawerPartnerSection(r, h) +
     '<h3>Goedkeuringen</h3>' + (appr.length ? '<ul class="ev-list">' + appr.map((a) => '<li class="ev"><span class="ev-msg">' + esc(profName(a.decided_by) || 'Familie') + ': ' + esc(a.decision) + ' (' + eur(a.amount) + ')' + (a.comment ? ' – ' + esc(a.comment) : '') + '</span><span class="ev-t">' + esc(fmtDT(a.created_at)) + '</span></li>').join('') + '</ul>' : '<p class="muted">Nog geen.</p>') +
     '</div></aside>';
 }
 function bindDrawer() {
   const r = S.data.requests.find((x) => x.id === ui.drawer); if (!r) return;
-  const close = () => { ui.drawer = null; render(); };
+  const close = () => { ui.drawer = null; ui.confPartnerId = null; render(); };
   document.getElementById('drClose').onclick = close; document.getElementById('drawerBg').onclick = close;
   const f = document.getElementById('drForm');
   f.onsubmit = (e) => {
@@ -595,6 +644,7 @@ function bindDrawer() {
   const take = document.getElementById('sugTake'); if (take) take.onclick = () => act(() => api.updateRequest(r.id, { category: r.ai_suggestion.category }), 'Categorie bevestigd');
   document.getElementById('sugRun').onclick = () => act(() => api.runIntake(r.id), 'Opnieuw geanalyseerd');
   if (r.audio_path) api.audioUrl(r.audio_path).then((u) => { const el = document.getElementById('drAudio'); if (el) el.innerHTML = u ? '<audio controls src="' + esc(u) + '"></audio>' : '<span class="muted">Audio niet beschikbaar</span>'; }).catch(() => {});
+  bindDrawerPartner(r);
 }
 
 function coordHouseholds() {
@@ -646,6 +696,299 @@ function bindBilling() {
     const tr = b.closest('tr'); const v = (f) => tr.querySelector('[data-f="' + f + '"]').value.trim();
     act(() => api.saveBilling({ household_id: b.dataset.savebill, organisation_id: S.profile.organisation_id, month: monthStart(ui.month), total_amount: v('total_amount') === '' ? null : Number(v('total_amount')), payment_link: v('payment_link') || null, status: v('status') }), 'Factuur bewaard');
   });
+}
+
+
+function partnerBlocksHtml(partnerId) {
+  const blocks = (S.data?.partnerBlocks || []).filter((b) => b.partner_id === partnerId);
+  if (!blocks.length) return '<span class="muted">Geen aangeboden beschikbaarheidsblokken geregistreerd (vrijwillig).</span>';
+  return '<div class="blk-chips"><span class="muted">Aangeboden beschikbaarheid (vrijwillig):</span> ' +
+    blocks.map((b) => '<span class="tag">' + esc(WEEKDAY_LABEL[b.day_of_week] + ' ' + b.start_time + '–' + b.end_time + ' · ' + b.neighbourhood) + '</span>').join(' ') + '</div>';
+}
+
+function drawerPartnerSection(r, h) {
+  const conf = latestConf(r.id);
+  const partners = (S.data?.partners || []).filter((p) => p.active);
+  const chk = canRequestPartnerConfirmation(r, h);
+  const prefs = Array.isArray(r.preferred_slots) ? r.preferred_slots : [];
+  const defaultSlot1 = toLocalInput(prefs[0]?.start || r.scheduled_at || new Date(Date.now() + 2 * 864e5).toISOString());
+  const defaultSlot2 = toLocalInput(prefs[1]?.start || '');
+  const selectedPartnerId = ui.confPartnerId || conf?.partner_id || r.partner_id || partners.find((p) => p.category === r.category)?.id || partners[0]?.id || '';
+  let statusBox = '';
+  if (conf) {
+    const url = confirmUrl(conf.token);
+    const stCls = conf.status === 'geaccepteerd' ? 'ok' : conf.status === 'geweigerd' ? 'p-refused' : conf.status === 'ander_moment' ? 'p-alt' : 'p-wait';
+    statusBox = '<div class="conf-status-box" id="confStatusBox">' +
+      '<div class="row between"><span class="tag ' + stCls + '">' + esc(CONFIRM_STATUS_LABEL[conf.status] || conf.status) + '</span><b>' + esc(conf.partner_name) + '</b></div>' +
+      (conf.accepted_slot ? '<p>Geaccepteerd moment: <b>' + esc(fmtDT(conf.accepted_slot)) + '</b></p>' : '') +
+      (conf.alternative_slot ? '<p>Voorgesteld ander moment: <b>' + esc(fmtDT(conf.alternative_slot)) + '</b></p>' : '') +
+      (conf.partner_note ? '<p class="muted">Bericht van partner: “' + esc(conf.partner_note) + '”</p>' : '') +
+      '<div class="conf-link-row"><input id="confLinkVal" readonly value="' + esc(url) + '" aria-label="Bevestigingslink">' +
+      '<button class="dbtn small ghost" type="button" id="copyConfLink">Kopieer</button>' +
+      '<a class="dbtn small" id="openConfLink" href="' + esc(url) + '" target="_blank" rel="noopener">Open</a></div>' +
+      (conf.status === 'ander_moment' && conf.alternative_slot ? '<button class="dbtn small secondary" type="button" id="acceptAltSlot"' + (chk.ok ? '' : ' disabled') + '>Plan voorgesteld moment in</button>' : '') +
+      '</div>';
+  }
+  return '<section class="partner-conf-sec" id="partnerConfBox"><h3>' + SVG.link + ' Partnerbevestiging (1-klik-link)</h3>' +
+    '<p class="muted">Een zelfstandige partner beslist zelf en mag altijd zonder sanctie weigeren of een ander moment voorstellen. De opdracht ligt pas vast na acceptatie.</p>' +
+    statusBox +
+    (!chk.ok ? '<p class="conf-warn" id="confApprovalWarn">' + esc(chk.reason) + '</p>' : '') +
+    (partners.length ? '<form id="confForm" class="dr-form">' +
+      '<label class="fld"><span>Kies partner</span><select name="partner_id" id="confPartner">' +
+      partners.map((p) => '<option value="' + p.id + '"' + (p.id === selectedPartnerId ? ' selected' : '') + '>' + esc(p.name + ' (' + (CAT_LABEL[p.category] || p.category) + ')') + '</option>').join('') +
+      '</select></label>' +
+      '<div id="confPartnerBlocks" class="conf-blocks">' + partnerBlocksHtml(selectedPartnerId) + '</div>' +
+      '<label class="fld"><span>Voorgesteld moment 1</span><input name="slot1" type="datetime-local" required value="' + esc(defaultSlot1) + '"></label>' +
+      '<label class="fld"><span>Voorgesteld moment 2 (optioneel)</span><input name="slot2" type="datetime-local" value="' + esc(defaultSlot2) + '"></label>' +
+      '<label class="fld"><span>Korte omschrijving voor partner (alleen wijk: ' + esc(h.neighbourhood || 'onbekend') + ', geen adres of medische info)</span>' +
+      '<input name="job_summary" maxlength="400" value="' + esc((r.text || CAT_LABEL[r.category] || '').slice(0, 400)) + '" required></label>' +
+      '<button class="dbtn" id="mkConfBtn" type="submit"' + (chk.ok ? '' : ' disabled') + '>Maak bevestigingslink</button></form>'
+      : '<p class="muted">Voeg eerst een zelfstandige partner toe onder <b>Partners</b>.</p>') +
+    '</section>';
+}
+
+function bindDrawerPartner(r) {
+  const sel = document.getElementById('confPartner');
+  if (sel) sel.onchange = () => {
+    ui.confPartnerId = sel.value;
+    const el = document.getElementById('confPartnerBlocks');
+    if (el) el.innerHTML = partnerBlocksHtml(sel.value);
+  };
+  const copyBtn = document.getElementById('copyConfLink');
+  if (copyBtn) copyBtn.onclick = async () => {
+    const v = document.getElementById('confLinkVal')?.value || '';
+    try { await navigator.clipboard.writeText(v); toast('Bevestigingslink gekopieerd'); }
+    catch { toast('Kopieer de link uit het vak'); }
+  };
+  const altBtn = document.getElementById('acceptAltSlot');
+  if (altBtn) altBtn.onclick = () => {
+    const conf = latestConf(r.id);
+    if (!conf?.alternative_slot) return;
+    act(() => api.updateRequest(r.id, { status: 'ingepland', scheduled_at: conf.alternative_slot, partner_name: conf.partner_name, partner_id: conf.partner_id }), 'Voorgesteld moment ingepland');
+  };
+  const form = document.getElementById('confForm');
+  if (form) form.onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const s1 = fd.get('slot1');
+    const s2 = fd.get('slot2');
+    const proposed_slots = [s1, s2].filter(Boolean).map((v) => ({ start: new Date(v).toISOString() }));
+    act(() => api.createPartnerConfirmation({
+      request_id: r.id,
+      partner_id: fd.get('partner_id'),
+      proposed_slots,
+      job_summary: String(fd.get('job_summary') || '').trim(),
+      duration_min: 60
+    }), 'Bevestigingslink aangemaakt');
+  };
+}
+
+function coordPartners() {
+  const d = S.data;
+  const partners = d.partners || [];
+  const blocks = d.partnerBlocks || [];
+  return '<div class="topbar"><h1>Partners</h1></div><div class="tcontent">' +
+    '<section class="f-card"><p class="fine"><b>Aangeboden beschikbaarheid (vrijwillig):</b> zelfstandige partners werken niet in loondienst. Ze kiezen zelf welke beschikbaarheidsblokken ze openzetten en mogen elk blok of elke losse opdracht altijd <b>zonder sanctie weigeren of verzetten</b>. Een opdracht ligt pas vast zodra de partner via de bevestigingslink accepteert.</p></section>' +
+    '<section class="f-card"><h2>Nieuwe zelfstandige partner</h2><form id="addPartnerForm" class="grid-form">' +
+    '<input name="name" required maxlength="80" placeholder="Naam partner (bv. Kapper Nadia)">' +
+    '<select name="category">' + CATEGORIES.map((c) => '<option value="' + c + '">' + esc(CAT_LABEL[c]) + '</option>').join('') + '</select>' +
+    '<input name="contact_note" maxlength="160" placeholder="Contactnotitie (bv. WhatsApp / gsm, optioneel)">' +
+    '<input name="notes" maxlength="500" placeholder="Opmerkingen (bv. eigen materiaal, optioneel)">' +
+    '<button class="dbtn">Partner toevoegen</button></form></section>' +
+    '<div id="partnersList">' +
+    (partners.length ? partners.map((par) => {
+      const pBlocks = blocks.filter((b) => b.partner_id === par.id);
+      const editing = ui.editPartner === par.id;
+      return '<section class="f-card partner-card" data-partner="' + par.id + '">' +
+        (editing
+          ? '<form class="grid-form" data-savepartner="' + par.id + '">' +
+            '<input name="name" required maxlength="80" value="' + esc(par.name) + '">' +
+            '<select name="category">' + CATEGORIES.map((c) => '<option value="' + c + '"' + (c === par.category ? ' selected' : '') + '>' + esc(CAT_LABEL[c]) + '</option>').join('') + '</select>' +
+            '<input name="contact_note" maxlength="160" value="' + esc(par.contact_note || '') + '" placeholder="Contactnotitie">' +
+            '<input name="notes" maxlength="500" value="' + esc(par.notes || '') + '" placeholder="Opmerkingen">' +
+            '<label class="row"><input type="checkbox" name="active"' + (par.active ? ' checked' : '') + '> Actief</label>' +
+            '<button class="dbtn small">Bewaar</button><button class="dbtn small ghost" type="button" data-cancelpartner>Annuleer</button></form>'
+          : '<div class="hh-head"><div><h2>' + esc(par.name) + '</h2><p class="muted"><span class="chip c-' + esc(par.category) + '">' + esc(CAT_LABEL[par.category] || par.category) + '</span>' +
+            (par.active ? '' : ' · <span class="tag">Gepauzeerd</span>') +
+            (par.contact_note ? ' · ' + esc(par.contact_note) : '') +
+            (par.notes ? ' · ' + esc(par.notes) : '') + '</p></div>' +
+            '<div class="row"><button class="dbtn small ghost" data-editpartner="' + par.id + '">Bewerk</button><button class="linkbtn" data-delpartner="' + par.id + '">Verwijder</button></div></div>') +
+        '<div class="partner-blocks"><h3>Aangeboden beschikbaarheidsblokken (vrijwillig, zonder verplichting)</h3>' +
+        (pBlocks.length ? '<ul class="ev-list">' + pBlocks.map((b) => {
+          if (ui.editBlock === b.id) {
+            return '<li class="ev"><form class="grid-form" data-saveblock="' + b.id + '">' +
+              '<select name="day_of_week">' + WEEKDAYS.map((w) => '<option value="' + w.n + '"' + (w.n === Number(b.day_of_week) ? ' selected' : '') + '>' + w.label + '</option>').join('') + '</select>' +
+              '<input name="start_time" type="time" required value="' + esc(b.start_time) + '">' +
+              '<input name="end_time" type="time" required value="' + esc(b.end_time) + '">' +
+              '<input name="neighbourhood" required maxlength="80" value="' + esc(b.neighbourhood) + '" placeholder="Wijk">' +
+              '<input name="note" maxlength="200" value="' + esc(b.note || '') + '" placeholder="Notitie (optioneel)">' +
+              '<button class="dbtn small">Bewaar</button><button class="dbtn small ghost" type="button" data-cancelblock>Annuleer</button></form></li>';
+          }
+          return '<li class="ev"><span class="ev-msg"><b>' + esc(WEEKDAY_LABEL[b.day_of_week]) + ' ' + esc(b.start_time) + '–' + esc(b.end_time) + '</b> · ' + esc(b.neighbourhood) + (b.note ? ' <span class="muted">(' + esc(b.note) + ')</span>' : '') + '</span>' +
+            '<span class="row"><button class="linkbtn" data-editblock="' + b.id + '">Bewerk</button><button class="linkbtn" data-delblock="' + b.id + '">Verwijder</button></span></li>';
+        }).join('') + '</ul>' : '<p class="muted">Nog geen aangeboden blokken. De partner kan ook per losse aanvraag beslissen.</p>') +
+        '<form class="grid-form add-block-form" data-addblock="' + par.id + '">' +
+        '<select name="day_of_week" aria-label="Dag">' + WEEKDAYS.map((w) => '<option value="' + w.n + '">' + w.label + '</option>').join('') + '</select>' +
+        '<input name="start_time" type="time" required value="09:00" aria-label="Startuur">' +
+        '<input name="end_time" type="time" required value="12:00" aria-label="Einduur">' +
+        '<input name="neighbourhood" required maxlength="80" placeholder="Wijk (bv. Borgerhout)">' +
+        '<input name="note" maxlength="200" placeholder="Notitie (optioneel)">' +
+        '<button class="dbtn small ghost">Blok toevoegen</button></form></div></section>';
+    }).join('') : '<section class="f-card"><p class="muted">Nog geen partners toegevoegd.</p></section>') +
+    '</div></div>';
+}
+
+function bindPartners() {
+  document.getElementById('addPartnerForm').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    act(() => api.createPartner({ organisation_id: S.profile.organisation_id, name: fd.name, category: fd.category, contact_note: fd.contact_note || null, notes: fd.notes || null, active: true }), 'Partner toegevoegd');
+  };
+  app.querySelectorAll('[data-editpartner]').forEach((b) => b.onclick = () => { ui.editPartner = b.dataset.editpartner; render(); });
+  app.querySelectorAll('[data-cancelpartner]').forEach((b) => b.onclick = () => { ui.editPartner = null; render(); });
+  app.querySelectorAll('[data-savepartner]').forEach((f) => f.onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(f);
+    ui.editPartner = null;
+    act(() => api.updatePartner(f.dataset.savepartner, { name: String(fd.get('name')).trim(), category: fd.get('category'), contact_note: String(fd.get('contact_note') || '').trim() || null, notes: String(fd.get('notes') || '').trim() || null, active: fd.get('active') === 'on' }), 'Partner bijgewerkt');
+  });
+  app.querySelectorAll('[data-delpartner]').forEach((b) => b.onclick = () => {
+    if (confirm('Deze partner en de aangeboden beschikbaarheidsblokken verwijderen?')) act(() => api.deletePartner(b.dataset.delpartner), 'Partner verwijderd');
+  });
+  app.querySelectorAll('[data-addblock]').forEach((f) => f.onsubmit = (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(f));
+    act(() => api.createPartnerBlock({ partner_id: f.dataset.addblock, organisation_id: S.profile.organisation_id, day_of_week: Number(fd.day_of_week), start_time: fd.start_time, end_time: fd.end_time, neighbourhood: fd.neighbourhood, note: fd.note || null }), 'Beschikbaarheidsblok toegevoegd');
+  });
+  app.querySelectorAll('[data-editblock]').forEach((b) => b.onclick = () => { ui.editBlock = b.dataset.editblock; render(); });
+  app.querySelectorAll('[data-cancelblock]').forEach((b) => b.onclick = () => { ui.editBlock = null; render(); });
+  app.querySelectorAll('[data-saveblock]').forEach((f) => f.onsubmit = (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(f));
+    ui.editBlock = null;
+    act(() => api.updatePartnerBlock(f.dataset.saveblock, { day_of_week: Number(fd.day_of_week), start_time: fd.start_time, end_time: fd.end_time, neighbourhood: fd.neighbourhood, note: fd.note || null }), 'Blok bijgewerkt');
+  });
+  app.querySelectorAll('[data-delblock]').forEach((b) => b.onclick = () => act(() => api.deletePartnerBlock(b.dataset.delblock), 'Blok verwijderd'));
+}
+
+// ================= PUBLIEKE PARTNER-BEVESTIGINGSPAGINA (zonder inloggen) =================
+async function renderPublicConfirm(token) {
+  app.innerHTML = '<div class="center-card"><div class="login-card"><p class="muted">Aanvraag laden…</p></div></div>';
+  let data = null;
+  try { data = await api.getPartnerConfirmation(token); }
+  catch (e) {
+    app.innerHTML = '<div class="center-card"><div class="login-card"><div class="login-brand"><span class="logo-dot"></span> Thuis Gerust</div><h1>Bevestigingslink niet beschikbaar</h1><p>' + esc(e.message) + '</p></div></div>';
+    return;
+  }
+  if (!data) {
+    app.innerHTML = '<div class="center-card"><div class="login-card"><div class="login-brand"><span class="logo-dot"></span> Thuis Gerust</div><h1>Onbekende of ongeldige link</h1><p>Deze bevestigingslink bestaat niet (meer) of is onvolledig. Vraag de coördinator om een nieuwe link.</p></div></div>';
+    return;
+  }
+  const draw = (c, mode = null) => {
+    const slots = Array.isArray(c.proposed_slots) ? c.proposed_slots : [];
+    const open = c.status === 'wacht_op_partner' && !c.expired;
+    let body = '';
+    if (c.status === 'geaccepteerd') {
+      body = '<div class="conf-result ok" id="confResult"><h2>' + SVG.check + ' Opdracht geaccepteerd</h2>' +
+        '<p>Bedankt, <b>' + esc(c.partner_name) + '</b>! De opdracht staat nu ingepland op <b>' + esc(fmtDT(c.accepted_slot)) + '</b>.</p>' +
+        '<p class="muted">De coördinator bezorgt je de praktische contactgegevens voor de afspraak.</p>' +
+        '<button class="dbtn" id="confIcsBtn" type="button">' + SVG.cal + ' Zet in mijn agenda (.ics)</button></div>';
+    } else if (c.status === 'geweigerd') {
+      body = '<div class="conf-result refused" id="confResult"><h2>Aanvraag geweigerd</h2>' +
+        '<p>Geen probleem — als zelfstandige partner kies je altijd vrij of een opdracht past, zonder enige sanctie. De coördinator zoekt een andere oplossing.</p>' +
+        (c.partner_note ? '<p class="muted">Jouw opmerking: “' + esc(c.partner_note) + '”</p>' : '') + '</div>';
+    } else if (c.status === 'ander_moment') {
+      body = '<div class="conf-result alt" id="confResult"><h2>Ander moment voorgesteld</h2>' +
+        '<p>Jouw voorstel voor <b>' + esc(fmtDT(c.alternative_slot)) + '</b> is doorgestuurd naar de coördinator. De opdracht ligt pas vast zodra dit nieuwe moment bevestigd wordt.</p>' +
+        (c.partner_note ? '<p class="muted">Jouw opmerking: “' + esc(c.partner_note) + '”</p>' : '') + '</div>';
+    } else if (c.status === 'ingetrokken' || c.expired) {
+      body = '<div class="conf-result" id="confResult"><h2>Link niet meer geldig</h2><p>' + (c.status === 'ingetrokken' ? 'Deze bevestigingslink werd ingetrokken door de coördinator.' : 'Deze bevestigingslink is verlopen.') + '</p></div>';
+    } else {
+      body = '<div class="conf-slots"><h2>Voorgestelde momenten</h2>' +
+        slots.map((s, idx) => '<label class="slot-opt"><input type="radio" name="confSlot" value="' + esc(s.start) + '"' + (idx === 0 ? ' checked' : '') + '><span><b>' + esc(fmtDT(s.start)) + '</b> <span class="muted">(' + esc(c.duration_min || 60) + ' min)</span></span></label>').join('') +
+        '</div>' +
+        '<div class="conf-btns">' +
+        '<button class="dbtn" id="confAccept" type="button">Accepteren</button>' +
+        '<button class="dbtn secondary" id="confAltToggle" type="button">Ander moment voorstellen</button>' +
+        '<button class="dbtn ghost" id="confRefuseToggle" type="button">Weigeren</button>' +
+        '</div>' +
+        (mode === 'alt'
+          ? '<form id="confAltForm" class="conf-subform"><h3>Ander moment voorstellen</h3>' +
+            '<label class="fld"><span>Wanneer past het wel?</span><input id="confAltSlot" type="datetime-local" required></label>' +
+            '<label class="fld"><span>Korte toelichting (optioneel)</span><input id="confAltNote" maxlength="500" placeholder="bv. donderdagochtend past beter in deze wijk"></label>' +
+            '<button class="dbtn" type="submit" id="confAltSend">Voorstel versturen</button></form>' : '') +
+        (mode === 'refuse'
+          ? '<form id="confRefuseForm" class="conf-subform"><h3>Aanvraag weigeren (vrijblijvend, zonder sanctie)</h3>' +
+            '<label class="fld"><span>Korte opmerking (optioneel)</span><input id="confRefuseNote" maxlength="500" placeholder="bv. deze week volzet"></label>' +
+            '<button class="dbtn ghost" type="submit" id="confRefuseSend">Bevestig weigering</button></form>' : '');
+    }
+
+    app.innerHTML = '<div class="center-card"><div class="login-card confirm-card" id="publicConfirmCard">' +
+      '<div class="login-brand"><span class="logo-dot"></span> Thuis Gerust · ' + esc(c.organisation_name || 'Coördinatie') + '</div>' +
+      '<h1>Opdrachtaanvraag voor ' + esc(c.partner_name) + '</h1>' +
+      '<p class="conf-voluntary">Vrijwillige aanvraag — Je beslist zelf of dit past. Weigeren of een ander moment voorstellen mag altijd <b>zonder sanctie</b>.</p>' +
+      '<div class="conf-summary">' +
+      '<div class="row"><span class="chip c-' + esc(c.category) + '">' + esc(c.category_label || c.category) + '</span>' +
+      '<span class="tag">Wijk: ' + esc(c.neighbourhood || 'via coördinator') + '</span>' +
+      '<span class="tag">' + esc(c.duration_min || 60) + ' min</span></div>' +
+      '<p class="conf-desc">' + esc(c.job_summary) + '</p>' +
+      '<p class="fine">Minimale gegevens: hier staat enkel de wijk (geen straatadres, geen naam van de klant en geen medische informatie).</p></div>' +
+      body + '</div></div>';
+
+    if (open) {
+      document.getElementById('confAccept').onclick = async (e) => {
+        const chosen = app.querySelector('input[name="confSlot"]:checked')?.value || slots[0]?.start;
+        e.target.disabled = true;
+        try {
+          const updated = await api.respondPartnerConfirmation(token, 'accepteren', chosen, null);
+          toast('Opdracht geaccepteerd');
+          draw(updated);
+        } catch (err) { toast(err.message, 5000); e.target.disabled = false; }
+      };
+      document.getElementById('confAltToggle').onclick = () => draw(c, mode === 'alt' ? null : 'alt');
+      document.getElementById('confRefuseToggle').onclick = () => draw(c, mode === 'refuse' ? null : 'refuse');
+      const af = document.getElementById('confAltForm');
+      if (af) af.onsubmit = async (e) => {
+        e.preventDefault();
+        const v = document.getElementById('confAltSlot').value;
+        const note = document.getElementById('confAltNote').value.trim();
+        try {
+          const updated = await api.respondPartnerConfirmation(token, 'ander_moment', new Date(v).toISOString(), note || null);
+          toast('Ander moment doorgestuurd');
+          draw(updated);
+        } catch (err) { toast(err.message, 5000); }
+      };
+      const rf = document.getElementById('confRefuseForm');
+      if (rf) rf.onsubmit = async (e) => {
+        e.preventDefault();
+        const note = document.getElementById('confRefuseNote').value.trim();
+        try {
+          const updated = await api.respondPartnerConfirmation(token, 'weigeren', null, note || null);
+          toast('Aanvraag geweigerd');
+          draw(updated);
+        } catch (err) { toast(err.message, 5000); }
+      };
+    }
+    const icsBtn = document.getElementById('confIcsBtn');
+    if (icsBtn) icsBtn.onclick = () => {
+      const ics = buildIcs({
+        uid: c.id || token,
+        start: c.accepted_slot,
+        durationMin: c.duration_min || 60,
+        summary: 'Thuis Gerust – ' + (c.category_label || c.category) + (c.neighbourhood ? ' (' + c.neighbourhood + ')' : ''),
+        location: c.neighbourhood || '',
+        description: c.job_summary + '\n\nVrijwillige opdracht via Thuis Gerust (exacte contactgegevens via coördinator).'
+      });
+      const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'thuis-gerust-afspraak.ics';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast('Agendabestand (.ics) gedownload');
+    };
+  };
+  draw(data);
 }
 
 boot();

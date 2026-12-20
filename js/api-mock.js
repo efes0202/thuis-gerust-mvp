@@ -1,7 +1,7 @@
 // Testmodus (?mock=1): alles in deze browser (localStorage), met FICTIEVE voorbeeldgegevens.
 // Bootst dezelfde regels na als de database-triggers en RLS, zodat je de flows kan doorklikken zonder Supabase.
 // Meerdere tabbladen zien elkaars wijzigingen "live" via het storage-event.
-import { categorize, canMoveTo, STATUS_LABEL, CAT_LABEL, eur, num } from './rules.js';
+import { categorize, canMoveTo, canRequestPartnerConfirmation, STATUS_LABEL, CAT_LABEL, eur, num } from './rules.js';
 
 const KEY = 'thuis-gerust-mvp-mock-v1';
 const SESSION = 'thuis-gerust-mvp-mock-user';
@@ -15,11 +15,30 @@ export const MOCK_USERS = {
   senior: 'u-senior-maria', family: 'u-family-an', coordinator: 'u-coord-sara', familyB: 'u-family-bert'
 };
 
+function defaultPartners(ORG) {
+  const PN = 'p-nadia', PK = 'p-karel', PY = 'p-youssef';
+  return {
+    partners: [
+      { id: PN, organisation_id: ORG, name: 'Kapper Nadia (voorbeeld)', category: 'kapper', contact_note: 'WhatsApp (fictief)', notes: 'Zelfstandig kapper aan huis, eigen materiaal.', active: true, created_at: now(), updated_at: now() },
+      { id: PK, organisation_id: ORG, name: 'Klusjesdienst Karel (voorbeeld)', category: 'klusjes', contact_note: 'Gsm / WhatsApp (fictief)', notes: 'Kleine herstellingen, eigen gereedschap.', active: true, created_at: now(), updated_at: now() },
+      { id: PY, organisation_id: ORG, name: 'IT-hulp Youssef (voorbeeld)', category: 'IT', contact_note: 'E-mail (fictief)', notes: 'Hulp bij gsm, tablet, printer en wifi.', active: true, created_at: now(), updated_at: now() }
+    ],
+    partner_availability_blocks: [
+      { id: 'blk-1', partner_id: PN, organisation_id: ORG, day_of_week: 2, start_time: '09:00', end_time: '12:00', neighbourhood: 'Borgerhout', note: 'Vrijwillig wijkblok', created_at: now() },
+      { id: 'blk-2', partner_id: PN, organisation_id: ORG, day_of_week: 4, start_time: '13:30', end_time: '16:30', neighbourhood: 'Deurne', note: 'Vrijwillig wijkblok', created_at: now() },
+      { id: 'blk-3', partner_id: PK, organisation_id: ORG, day_of_week: 3, start_time: '09:00', end_time: '13:00', neighbourhood: 'Borgerhout', note: 'Vrijwillig beschikbaar', created_at: now() },
+      { id: 'blk-4', partner_id: PY, organisation_id: ORG, day_of_week: 5, start_time: '10:00', end_time: '12:30', neighbourhood: 'Deurne', note: 'Op aanvraag', created_at: now() }
+    ],
+    partner_confirmations: []
+  };
+}
+
 function seed() {
   const ORG = 'org-voorbeeld', HA = 'hh-maria', HB = 'hh-jozef';
   const P = (id, role, household_id, full_name, email) => ({ id, organisation_id: ORG, household_id, role, full_name, email, created_at: now() });
   const R = (o) => Object.assign({ id: uid(), organisation_id: ORG, created_by: null, audio_path: null, ai_suggestion: null, quote_amount: null, quote_note: null,
-    partner_name: null, scheduled_at: null, approved_amount: null, approved_at: null, is_example: true, created_at: now(), updated_at: now() }, o);
+    partner_name: null, partner_id: null, scheduled_at: null, preferred_slots: [], approved_amount: null, approved_at: null, is_example: true, created_at: now(), updated_at: now() }, o);
+  const pSeed = defaultPartners(ORG);
   const db = {
     users: {
       [MOCK_USERS.coordinator]: { id: MOCK_USERS.coordinator, email: 'sara@voorbeeld.test' },
@@ -41,11 +60,14 @@ function seed() {
     invitations: [{ id: uid(), organisation_id: ORG, household_id: HB, email: 'nieuw@voorbeeld.test', role: 'family', full_name: 'Nieuw familielid (fictief)', created_at: now(), accepted_at: null }],
     pairing_codes: [{ code: MOCK_PAIR_CODE, household_id: HB, organisation_id: ORG, created_at: now(), expires_at: days(30), used_at: null }],
     requests: [
-      R({ household_id: HA, category: 'kapper', text: '[VOORBEELD] Graag de kapper aan huis volgende week.', status: 'ingepland', quote_amount: 28, partner_name: 'Kapper Nadia (voorbeeld)', scheduled_at: days(3), created_at: days(-4) }),
-      R({ household_id: HA, category: 'klusjes', text: '[VOORBEELD] De kraan in de keuken lekt.', status: 'offerte_gevraagd', created_at: days(-1) }),
+      R({ household_id: HA, category: 'kapper', text: '[VOORBEELD] Graag de kapper aan huis volgende week.', status: 'ingepland', quote_amount: 28, partner_name: 'Kapper Nadia (voorbeeld)', partner_id: 'p-nadia', scheduled_at: days(3), created_at: days(-4) }),
+      R({ household_id: HA, category: 'klusjes', text: '[VOORBEELD] De kraan in de keuken lekt.', status: 'offerte_gevraagd', preferred_slots: [{ start: days(2) }, { start: days(4) }], created_at: days(-1) }),
       R({ household_id: HA, category: 'vervoer', text: '[VOORBEELD] Vervoer naar de dokter.', status: 'klaar', quote_amount: 12, partner_name: 'Minder Mobielen Centrale (voorbeeld)', scheduled_at: days(-2), created_at: days(-6) }),
       R({ household_id: HB, category: 'IT', text: '[VOORBEELD] Mijn televisie vindt geen zenders meer.', status: 'nieuw', created_at: days(-0.2), ai_suggestion: { category: 'IT', method: 'trefwoorden', confidence: 0.6, notes: [] } })
     ],
+    partners: pSeed.partners,
+    partner_availability_blocks: pSeed.partner_availability_blocks,
+    partner_confirmations: pSeed.partner_confirmations,
     approvals: [], events: [], emergency_events: [], monthly_billing: []
   };
   db.events.push({ id: uid(), organisation_id: ORG, household_id: HA, request_id: null, kind: 'info', audience: 'all', message: 'Testmodus gestart met fictieve voorbeeldgegevens.', created_by: null, created_at: now() });
@@ -55,7 +77,22 @@ function seed() {
 export function createMockApi() {
   let db = load();
   const listeners = new Set();
-  function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.requests) return s; } catch (e) {} const s = seed(); localStorage.setItem(KEY, JSON.stringify(s)); return s; }
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY));
+      if (s && s.requests) {
+        if (!s.partners) {
+          const pSeed = defaultPartners(s.organisations?.[0]?.id || 'org-voorbeeld');
+          s.partners = pSeed.partners;
+          s.partner_availability_blocks = pSeed.partner_availability_blocks;
+          s.partner_confirmations = pSeed.partner_confirmations;
+          localStorage.setItem(KEY, JSON.stringify(s));
+        }
+        return s;
+      }
+    } catch (e) {}
+    const s = seed(); localStorage.setItem(KEY, JSON.stringify(s)); return s;
+  }
   function save(table) { localStorage.setItem(KEY, JSON.stringify(db)); listeners.forEach((cb) => cb(table)); }
   window.addEventListener('storage', (e) => { if (e.key === KEY) { db = load(); listeners.forEach((cb) => cb('*')); } });
 
@@ -77,6 +114,31 @@ export function createMockApi() {
     }
     next.updated_at = now();
     Object.assign(r, next);
+  }
+
+  function formatPublicConfirmation(c) {
+    if (!c) return null;
+    const r = db.requests.find((x) => x.id === c.request_id);
+    const org = db.organisations.find((o) => o.id === c.organisation_id);
+    const cat = r?.category || 'anders';
+    return structuredClone({
+      id: c.id,
+      status: c.status,
+      expired: c.expires_at < now(),
+      partner_name: c.partner_name,
+      category: cat,
+      category_label: CAT_LABEL[cat] || cat,
+      job_summary: c.job_summary,
+      neighbourhood: c.neighbourhood,
+      proposed_slots: c.proposed_slots,
+      duration_min: c.duration_min || 60,
+      accepted_slot: c.accepted_slot || null,
+      alternative_slot: c.alternative_slot || null,
+      partner_note: c.partner_note || null,
+      responded_at: c.responded_at || null,
+      expires_at: c.expires_at,
+      organisation_name: org?.name || 'Thuis Gerust'
+    });
   }
 
   return {
@@ -131,18 +193,22 @@ export function createMockApi() {
         billing: vis(db.monthly_billing),
         profiles: db.profiles.filter((p) => p.id === profile.id || (coord ? p.organisation_id === profile.organisation_id : p.household_id === profile.household_id)),
         invitations: coord ? db.invitations.filter((i) => i.organisation_id === profile.organisation_id) : [],
-        codes: coord ? db.pairing_codes.filter((c) => c.organisation_id === profile.organisation_id) : []
+        codes: coord ? db.pairing_codes.filter((c) => c.organisation_id === profile.organisation_id) : [],
+        partners: coord ? (db.partners || []).filter((x) => x.organisation_id === profile.organisation_id).sort((a, b) => a.name.localeCompare(b.name)) : [],
+        partnerBlocks: coord ? (db.partner_availability_blocks || []).filter((x) => x.organisation_id === profile.organisation_id).sort((a, b) => a.day_of_week - b.day_of_week || a.start_time.localeCompare(b.start_time)) : [],
+        partnerConfirmations: coord ? (db.partner_confirmations || []).filter((x) => x.organisation_id === profile.organisation_id).sort((a, b) => b.created_at.localeCompare(a.created_at)) : []
       });
     },
-    async createRequest({ household_id, category, text, audio }) {
+    async createRequest({ household_id, category, text, audio, preferred_slots }) {
       const p = me();
       if (!p) fail('Niet ingelogd');
       if (p.role !== 'coordinator' && p.household_id !== household_id) fail('Geen toegang');
       let audio_path = null, audio_data = null;
       if (audio) { audio_path = household_id + '/' + uid() + '.webm'; audio_data = await blobToDataUrl(audio); }
+      const slots = Array.isArray(preferred_slots) ? preferred_slots.filter((s) => s && s.start).slice(0, 2) : [];
       const r = { id: uid(), household_id, organisation_id: hh(household_id).organisation_id, created_by: p.id, category: category || 'anders', text: text || null,
-        audio_path, audio_data, status: 'nieuw', ai_suggestion: null, quote_amount: null, quote_note: null, partner_name: null, scheduled_at: null,
-        approved_amount: null, approved_at: null, is_example: false, created_at: now(), updated_at: now() };
+        audio_path, audio_data, status: 'nieuw', ai_suggestion: null, quote_amount: null, quote_note: null, partner_name: null, partner_id: null, scheduled_at: null,
+        preferred_slots: slots, approved_amount: null, approved_at: null, is_example: false, created_at: now(), updated_at: now() };
       db.requests.unshift(r);
       event({ organisation_id: r.organisation_id, household_id, request_id: r.id, kind: 'aanvraag', message: 'Nieuwe vraag (' + CAT_LABEL[r.category] + '): ' + short(r) });
       save('requests');
@@ -230,6 +296,130 @@ export function createMockApi() {
       let row = db.monthly_billing.find((x) => x.household_id === b.household_id && x.month === b.month);
       if (!row) { row = { id: uid(), organisation_id: hh(b.household_id).organisation_id, status: 'open' }; db.monthly_billing.push(row); }
       Object.assign(row, b, { updated_at: now() }); save('monthly_billing'); return row;
+    },
+    // ---------- zelfstandige partners & aangeboden beschikbaarheid ----------
+    async createPartner(partner) {
+      const p = me(); if (!p || p.role !== 'coordinator') fail('Alleen coördinator');
+      const name = String(partner.name || '').trim();
+      if (!name) fail('Vul de naam van de partner in');
+      const row = { id: 'p-' + uid(), organisation_id: p.organisation_id, name, category: partner.category || 'anders',
+        contact_note: String(partner.contact_note || '').trim() || null, notes: String(partner.notes || '').trim() || null,
+        active: partner.active !== false, created_at: now(), updated_at: now() };
+      db.partners.push(row); save('partners'); return structuredClone(row);
+    },
+    async updatePartner(id, patch) {
+      const p = me(); if (!p || p.role !== 'coordinator') fail('Alleen coördinator');
+      const row = db.partners.find((x) => x.id === id && x.organisation_id === p.organisation_id);
+      if (!row) fail('Onbekende partner');
+      Object.assign(row, patch, { updated_at: now() });
+      save('partners'); return structuredClone(row);
+    },
+    async deletePartner(id) {
+      const p = me(); if (!p || p.role !== 'coordinator') fail('Alleen coördinator');
+      db.partners = db.partners.filter((x) => !(x.id === id && x.organisation_id === p.organisation_id));
+      db.partner_availability_blocks = db.partner_availability_blocks.filter((x) => x.partner_id !== id);
+      save('partners');
+    },
+    async createPartnerBlock(b) {
+      const p = me(); if (!p || p.role !== 'coordinator') fail('Alleen coördinator');
+      const par = db.partners.find((x) => x.id === b.partner_id && x.organisation_id === p.organisation_id);
+      if (!par) fail('Onbekende partner');
+      const day = Number(b.day_of_week);
+      if (!(day >= 1 && day <= 7)) fail('Kies een dag van de week');
+      if (!b.start_time || !b.end_time || b.end_time <= b.start_time) fail('Einduur moet na het startuur liggen');
+      const nb = String(b.neighbourhood || '').trim();
+      if (!nb) fail('Vul de wijk in');
+      const row = { id: 'blk-' + uid(), partner_id: par.id, organisation_id: par.organisation_id, day_of_week: day,
+        start_time: b.start_time, end_time: b.end_time, neighbourhood: nb, note: String(b.note || '').trim() || null, created_at: now() };
+      db.partner_availability_blocks.push(row); save('partner_availability_blocks'); return structuredClone(row);
+    },
+    async updatePartnerBlock(id, patch) {
+      const p = me(); if (!p || p.role !== 'coordinator') fail('Alleen coördinator');
+      const row = db.partner_availability_blocks.find((x) => x.id === id && x.organisation_id === p.organisation_id);
+      if (!row) fail('Onbekend beschikbaarheidsblok');
+      const next = Object.assign({}, row, patch);
+      if (!next.start_time || !next.end_time || next.end_time <= next.start_time) fail('Einduur moet na het startuur liggen');
+      if (!String(next.neighbourhood || '').trim()) fail('Vul de wijk in');
+      Object.assign(row, next, { day_of_week: Number(next.day_of_week), neighbourhood: String(next.neighbourhood).trim() });
+      save('partner_availability_blocks'); return structuredClone(row);
+    },
+    async deletePartnerBlock(id) {
+      const p = me(); if (!p || p.role !== 'coordinator') fail('Alleen coördinator');
+      db.partner_availability_blocks = db.partner_availability_blocks.filter((x) => !(x.id === id && x.organisation_id === p.organisation_id));
+      save('partner_availability_blocks');
+    },
+    async createPartnerConfirmation({ request_id, partner_id, proposed_slots, job_summary, duration_min }) {
+      const p = me(); if (!p || p.role !== 'coordinator') fail('Alleen coördinator');
+      const r = db.requests.find((x) => x.id === request_id && x.organisation_id === p.organisation_id);
+      if (!r) fail('Onbekende aanvraag');
+      const h = hh(r.household_id);
+      const chk = canRequestPartnerConfirmation(r, h);
+      if (!chk.ok) fail(chk.reason);
+      const par = db.partners.find((x) => x.id === partner_id && x.organisation_id === p.organisation_id);
+      if (!par) fail('Kies een geldige partner');
+      const cleanSlots = (proposed_slots || []).map((s) => ({ start: typeof s === 'string' ? s : s?.start })).filter((s) => s.start && !Number.isNaN(new Date(s.start).getTime())).slice(0, 2);
+      if (!cleanSlots.length) fail('Kies 1 of 2 voorgestelde momenten');
+      for (const old of db.partner_confirmations) {
+        if (old.request_id === r.id && old.status === 'wacht_op_partner') old.status = 'ingetrokken';
+      }
+      const token = 'demo-' + uid().replace(/-/g, '');
+      const summary = String(job_summary || '').trim() || String(r.text || '').trim() || CAT_LABEL[r.category] || 'Opdracht';
+      const row = {
+        id: uid(), token, request_id: r.id, organisation_id: r.organisation_id, partner_id: par.id, partner_name: par.name,
+        job_summary: summary.slice(0, 400), neighbourhood: h?.neighbourhood || null,
+        proposed_slots: cleanSlots, duration_min: Number(duration_min) || 60,
+        status: 'wacht_op_partner', accepted_slot: null, alternative_slot: null, partner_note: null,
+        responded_at: null, expires_at: days(14), created_by: p.id, created_at: now()
+      };
+      db.partner_confirmations.unshift(row);
+      event({ organisation_id: r.organisation_id, household_id: r.household_id, request_id: r.id, kind: 'partner_bevestiging', audience: 'team',
+        message: 'Bevestigingslink klaargezet voor partner ' + par.name + ' (' + cleanSlots.length + ' voorgesteld(e) moment(en)).' });
+      save('partner_confirmations');
+      return structuredClone(row);
+    },
+    // Publiek (zonder inloggen): toont uitsluitend die ene opdracht met minimale gegevens
+    async getPartnerConfirmation(token) {
+      db = load();
+      const tok = String(token || '').trim();
+      const c = (db.partner_confirmations || []).find((x) => x.token === tok);
+      return formatPublicConfirmation(c);
+    },
+    async respondPartnerConfirmation(token, action, slot, note) {
+      db = load();
+      const tok = String(token || '').trim();
+      const c = (db.partner_confirmations || []).find((x) => x.token === tok);
+      if (!c) fail('Ongeldige of onbekende bevestigingslink');
+      if (c.status !== 'wacht_op_partner') fail('Deze bevestigingslink is al beantwoord of ingetrokken');
+      if (c.expires_at < now()) fail('Deze bevestigingslink is verlopen');
+      const r = db.requests.find((x) => x.id === c.request_id);
+      if (!r) fail('Aanvraag niet gevonden');
+      const h = hh(r.household_id);
+      const cleanNote = String(note || '').trim().slice(0, 500) || null;
+      if (action === 'accepteren') {
+        const chk = canRequestPartnerConfirmation(r, h);
+        if (!chk.ok) fail(chk.reason);
+        let chosen = slot || (c.proposed_slots.length === 1 ? c.proposed_slots[0].start : null);
+        const matched = c.proposed_slots.find((s) => new Date(s.start).getTime() === new Date(chosen).getTime());
+        if (!matched) fail('Kies een van de voorgestelde momenten om te accepteren');
+        chosen = matched.start;
+        applyRequestUpdate(r, { status: 'ingepland', scheduled_at: chosen, partner_name: c.partner_name, partner_id: c.partner_id });
+        c.status = 'geaccepteerd'; c.accepted_slot = chosen; c.partner_note = cleanNote; c.responded_at = now();
+        event({ organisation_id: r.organisation_id, household_id: r.household_id, request_id: r.id, kind: 'partner_bevestiging', audience: 'all',
+          message: 'Partner ' + c.partner_name + ' heeft de opdracht geaccepteerd.' });
+      } else if (action === 'weigeren') {
+        c.status = 'geweigerd'; c.partner_note = cleanNote; c.responded_at = now();
+        event({ organisation_id: r.organisation_id, household_id: r.household_id, request_id: r.id, kind: 'partner_bevestiging', audience: 'team',
+          message: 'Partner ' + c.partner_name + ' heeft de aanvraag vrijwillig geweigerd' + (cleanNote ? ': ' + cleanNote : '.') });
+      } else if (action === 'ander_moment') {
+        if (!slot || Number.isNaN(new Date(slot).getTime())) fail('Vul een ander voorgesteld moment in');
+        c.status = 'ander_moment'; c.alternative_slot = new Date(slot).toISOString(); c.partner_note = cleanNote; c.responded_at = now();
+        event({ organisation_id: r.organisation_id, household_id: r.household_id, request_id: r.id, kind: 'partner_bevestiging', audience: 'team',
+          message: 'Partner ' + c.partner_name + ' stelt een ander moment voor' + (cleanNote ? ' (' + cleanNote + ')' : '.') });
+      } else {
+        fail('Ongeldige actie');
+      }
+      save('partner_confirmations');
+      return formatPublicConfirmation(c);
     },
     async addNote(organisation_id, household_id, message) { event({ organisation_id, household_id, kind: 'notitie', message, audience: 'team' }); save('events'); },
     async audioUrl(path) { const r = db.requests.find((x) => x.audio_path === path); return r && r.audio_data ? r.audio_data : null; },

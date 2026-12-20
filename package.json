@@ -5,7 +5,7 @@
   "scripts": {
     "test:db": "node tests/db/rls.test.mjs",
     "test:unit": "node tests/unit/categorize.test.mjs",
-    "test:e2e": "node tests/e2e/flows.mjs && node tests/e2e/demo-logins.mjs",
+    "test:e2e": "node tests/e2e/flows.mjs && node tests/e2e/demo-logins.mjs && node tests/e2e/partners.mjs",
     "serve": "python3 -m http.server 8765",
     "test:functions": "node tests/functions/intake.test.mjs"
   },

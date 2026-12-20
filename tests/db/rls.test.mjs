@@ -204,7 +204,62 @@ ok(famTeam.length === 0, 'interne teamnotities zijn onzichtbaar voor de familie'
 const famEv = await as('famA', () => fails(() => q("insert into events (organisation_id, household_id, kind, message) values ($1,$2,'x','vals')", [ORG1, HA])));
 ok(!!famEv, 'familie kan geen valse meldingen aanmaken');
 const pub = await db.query("select tablename from pg_publication_tables where pubname='supabase_realtime' order by 1");
-ok(pub.rows.length === 6, 'realtime staat aan voor: ' + pub.rows.map(r => r.tablename).join(', '));
+ok(pub.rows.length === 9, 'realtime staat aan voor: ' + pub.rows.map(r => r.tablename).join(', '));
+
+console.log('\nZelfstandige partners & 1-klik-bevestigingslinks');
+const [partner] = await as('coord', () => q("insert into partners (organisation_id, name, category, contact_note) values ($1, 'Kapper Nadia (test)', 'kapper', 'WhatsApp') returning id", [ORG1]));
+ok(!!partner?.id, 'coördinator kan een zelfstandige partner toevoegen');
+const [blk] = await as('coord', () => q("insert into partner_availability_blocks (partner_id, organisation_id, day_of_week, start_time, end_time, neighbourhood) values ($1, $2, 2, '09:00', '12:00', 'Borgerhout') returning id, organisation_id", [partner.id, ORG2]));
+ok(blk.organisation_id === ORG1, 'beschikbaarheidsblok erft altijd de organisatie van de partner (geen andere org injecteren)');
+const pCoord2 = await as('coord2', () => q('select id from partners'));
+ok(pCoord2.length === 0, 'coördinator van andere organisatie ziet partners niet');
+const pFam = await as('famA', () => q('select id from partners'));
+ok(pFam.length === 0, 'familie ziet de partnerlijst niet rechtstreeks');
+const pAnon = await as('anon', () => fails(() => q('select id from partner_confirmations')));
+ok(!!pAnon, 'anoniem heeft geen rechtstreekse tabeltoegang tot partner_confirmations');
+
+// Over-limiet zonder goedkeuring: mag geen bevestigingslink aanmaken
+const [overReq] = await as('coord', () => q("insert into requests (household_id, category, text, status, quote_amount) values ($1, 'klusjes', 'Grote klus', 'offerte_gevraagd', 95) returning id", [HA]));
+const overErr = await as('coord', () => fails(() => q("select * from create_partner_confirmation($1, $2, $3::jsonb, 'Grote klus', 60)", [overReq.id, partner.id, JSON.stringify([{ start: '2026-12-23T09:00:00Z' }])])));
+ok(!!overErr && /goedkeuren/.test(overErr), 'bevestigingslink aanmaken boven limiet zonder goedkeuring wordt geblokkeerd');
+
+// Onder limiet: wel bevestigingslink aanmaken + publieke token-isolatie
+const [okReq] = await as('coord', () => q("insert into requests (household_id, category, text, status, quote_amount) values ($1, 'kapper', 'Haren knippen thuis', 'offerte_gevraagd', 28) returning id", [HA]));
+const slot1 = '2026-12-23T09:00:00.000Z';
+const slot2 = '2026-12-24T10:00:00.000Z';
+const [conf1] = await as('coord', () => q("select * from create_partner_confirmation($1, $2, $3::jsonb, 'Haren knippen aan huis', 60)", [okReq.id, partner.id, JSON.stringify([{ start: slot1 }, { start: slot2 }])]));
+ok(!!conf1?.token && conf1.token.length >= 24, 'coördinator maakt een onvoorspelbare bevestigingslink aan');
+
+const [pubBad] = await as('anon', () => q("select get_partner_confirmation('ongeldig-token-1234567890123456') as d"));
+ok(pubBad.d === null, 'onbekend token geeft niets terug');
+const [pubOk] = await as('anon', () => q("select get_partner_confirmation($1) as d", [conf1.token]));
+ok(pubOk.d && pubOk.d.neighbourhood === 'Borgerhout' && pubOk.d.job_summary === 'Haren knippen aan huis', 'publieke link toont die ene opdracht met alleen de wijk');
+ok(!('household_id' in pubOk.d) && !('senior_name' in pubOk.d) && !JSON.stringify(pubOk.d).includes('Maria') && !JSON.stringify(pubOk.d).includes('Peeters'), 'publieke link lekt geen klantnaam, huishouden of adres');
+
+// Partner weigert (vrijwillig, zonder sanctie) -> opdracht blijft niet ingepland
+const [refRes] = await as('anon', () => q("select respond_partner_confirmation($1, 'weigeren', null, 'Deze week volzet') as d", [conf1.token]));
+ok(refRes.d.status === 'geweigerd', 'partner kan vrijwillig weigeren zonder inloggen');
+const reqAfterRef = await db.query('select status from requests where id=$1', [okReq.id]);
+ok(reqAfterRef.rows[0].status === 'offerte_gevraagd', 'na weigering blijft de aanvraag niet ingepland');
+const reuseErr = await as('anon', () => fails(() => q("select respond_partner_confirmation($1, 'accepteren', $2::timestamptz, null)", [conf1.token, slot1])));
+ok(!!reuseErr, 'een al beantwoorde bevestigingslink kan niet opnieuw gebruikt worden');
+
+// Partner stelt ander moment voor -> opdracht blijft niet ingepland
+const [conf2] = await as('coord', () => q("select * from create_partner_confirmation($1, $2, $3::jsonb, 'Haren knippen aan huis', 60)", [okReq.id, partner.id, JSON.stringify([{ start: slot1 }])]));
+const altSlot = '2026-12-26T14:00:00.000Z';
+const [altRes] = await as('anon', () => q("select respond_partner_confirmation($1, 'ander_moment', $2::timestamptz, 'Past beter vrijdagnamiddag') as d", [conf2.token, altSlot]));
+ok(altRes.d.status === 'ander_moment' && !!altRes.d.alternative_slot, 'partner kan een ander moment voorstellen');
+const reqAfterAlt = await db.query('select status from requests where id=$1', [okReq.id]);
+ok(reqAfterAlt.rows[0].status === 'offerte_gevraagd', 'na voorstel ander moment blijft de aanvraag wachten op coördinator');
+
+// Partner accepteert voorgesteld moment -> opdracht springt naar ingepland
+const [conf3] = await as('coord', () => q("select * from create_partner_confirmation($1, $2, $3::jsonb, 'Haren knippen aan huis', 60)", [okReq.id, partner.id, JSON.stringify([{ start: slot1 }, { start: slot2 }])]));
+const badSlotErr = await as('anon', () => fails(() => q("select respond_partner_confirmation($1, 'accepteren', '2026-12-30T10:00:00Z'::timestamptz, null)", [conf3.token])));
+ok(!!badSlotErr, 'partner kan geen niet-voorgesteld moment accepteren');
+const [accRes] = await as('anon', () => q("select respond_partner_confirmation($1, 'accepteren', $2::timestamptz, null) as d", [conf3.token, slot2]));
+ok(accRes.d.status === 'geaccepteerd' && new Date(accRes.d.accepted_slot).toISOString() === slot2, 'partner accepteert een voorgesteld moment');
+const reqAfterAcc = await db.query('select status, partner_name, scheduled_at from requests where id=$1', [okReq.id]);
+ok(reqAfterAcc.rows[0].status === 'ingepland' && reqAfterAcc.rows[0].partner_name === 'Kapper Nadia (test)', 'na acceptatie staat de opdracht automatisch op Ingepland met partner en tijdstip');
 
 console.log('\n' + pass + ' geslaagd, ' + fail + ' mislukt');
 process.exit(fail ? 1 : 0);

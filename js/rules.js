@@ -15,6 +15,23 @@ export const CAT_LABEL = {
   IT: 'IT-hulp', kapper: 'Kapper', klusjes: 'Klusjes', vervoer: 'Vervoer', poetsen: 'Poetsen',
   maaltijd: 'Maaltijd', administratie: 'Administratie', anders: 'Andere vraag'
 };
+export const WEEKDAYS = [
+  { n: 1, short: 'ma', label: 'Maandag' },
+  { n: 2, short: 'di', label: 'Dinsdag' },
+  { n: 3, short: 'wo', label: 'Woensdag' },
+  { n: 4, short: 'do', label: 'Donderdag' },
+  { n: 5, short: 'vr', label: 'Vrijdag' },
+  { n: 6, short: 'za', label: 'Zaterdag' },
+  { n: 7, short: 'zo', label: 'Zondag' }
+];
+export const WEEKDAY_LABEL = Object.fromEntries(WEEKDAYS.map((d) => [d.n, d.label]));
+export const CONFIRM_STATUS_LABEL = {
+  wacht_op_partner: 'Wacht op partner',
+  geaccepteerd: 'Partner bevestigd',
+  geweigerd: 'Partner geweigerd',
+  ander_moment: 'Ander moment voorgesteld',
+  ingetrokken: 'Ingetrokken'
+};
 export const DEFAULT_LIMIT = 40;
 
 // Trefwoorden: zelfde lijst als supabase/functions/_shared/categorize.ts (hou ze gelijk).
@@ -57,6 +74,13 @@ export function canMoveTo(req, to, hh) {
   return { ok: true };
 }
 
+export function canRequestPartnerConfirmation(req, hh) {
+  if (needsApproval(req, hh) && !isApproved(req)) {
+    return { ok: false, reason: 'Boven de limiet van ' + eur(limitOf(hh)) + ': de familie moet eerst goedkeuren voor je een partner kan laten bevestigen.' };
+  }
+  return { ok: true };
+}
+
 export function eur(v) {
   const n = num(v) ?? 0;
   return '€ ' + n.toLocaleString('nl-BE', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
@@ -70,4 +94,37 @@ export function monthSpend(requests, householdId, key) {
   const items = requests.filter(r => r.household_id === householdId && (r.status === 'ingepland' || r.status === 'klaar')
     && num(r.quote_amount) !== null && monthKey(r.scheduled_at || r.created_at) === key);
   return { items, total: items.reduce((s, r) => s + num(r.quote_amount), 0) };
+}
+
+// RFC 5545 .ics-agendabestand (zonder externe bibliotheek, minimale persoonsgegevens)
+function icsUtc(iso) {
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + p(d.getUTCMonth() + 1) + p(d.getUTCDate()) + 'T' + p(d.getUTCHours()) + p(d.getUTCMinutes()) + p(d.getUTCSeconds()) + 'Z';
+}
+function icsEsc(s) {
+  return String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+}
+export function buildIcs({ uid, start, durationMin = 60, summary, location, description }) {
+  const startDate = new Date(start);
+  const endDate = new Date(startDate.getTime() + (Number(durationMin) || 60) * 60000);
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Thuis Gerust//Partnerbevestiging//NL',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    'UID:' + icsEsc((uid || 'opdracht') + '@thuisgerust.be'),
+    'DTSTAMP:' + icsUtc(new Date().toISOString()),
+    'DTSTART:' + icsUtc(startDate.toISOString()),
+    'DTEND:' + icsUtc(endDate.toISOString()),
+    'SUMMARY:' + icsEsc(summary || 'Thuis Gerust – Opdracht'),
+    ...(location ? ['LOCATION:' + icsEsc(location)] : []),
+    ...(description ? ['DESCRIPTION:' + icsEsc(description)] : []),
+    'END:VEVENT',
+    'END:VCALENDAR',
+    ''
+  ];
+  return lines.join('\r\n');
 }

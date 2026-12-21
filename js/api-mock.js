@@ -3,13 +3,14 @@
 // Meerdere tabbladen zien elkaars wijzigingen "live" via het storage-event.
 import { categorize, canMoveTo, canRequestPartnerConfirmation, STATUS_LABEL, CAT_LABEL, eur, num } from './rules.js';
 
-const KEY = 'thuis-gerust-mvp-mock-v1';
+const KEY = 'thuis-gerust-mvp-mock-v2';
 const SESSION = 'thuis-gerust-mvp-mock-user';
 export const MOCK_OTP = '123456';
 export const MOCK_PAIR_CODE = 'KOPPEL23';
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 const days = (n) => new Date(Date.now() + n * 864e5).toISOString();
+const dayAt = (n, h, m = 0) => { const d = new Date(Date.now() + n * 864e5); d.setHours(h, m, 0, 0); return d.toISOString(); };
 
 export const MOCK_USERS = {
   senior: 'u-senior-maria', family: 'u-family-an', coordinator: 'u-coord-sara', familyB: 'u-family-bert'
@@ -37,7 +38,7 @@ function seed() {
   const ORG = 'org-voorbeeld', HA = 'hh-maria', HB = 'hh-jozef';
   const P = (id, role, household_id, full_name, email) => ({ id, organisation_id: ORG, household_id, role, full_name, email, created_at: now() });
   const R = (o) => Object.assign({ id: uid(), organisation_id: ORG, created_by: null, audio_path: null, ai_suggestion: null, quote_amount: null, quote_note: null,
-    partner_name: null, partner_id: null, scheduled_at: null, preferred_slots: [], approved_amount: null, approved_at: null, is_example: true, created_at: now(), updated_at: now() }, o);
+    partner_name: null, partner_id: null, scheduled_at: null, preferred_slots: [], preferred_note: null, cancelled_at: null, approved_amount: null, approved_at: null, is_example: true, created_at: now(), updated_at: now() }, o);
   const pSeed = defaultPartners(ORG);
   const db = {
     users: {
@@ -60,17 +61,21 @@ function seed() {
     invitations: [{ id: uid(), organisation_id: ORG, household_id: HB, email: 'nieuw@voorbeeld.test', role: 'family', full_name: 'Nieuw familielid (fictief)', created_at: now(), accepted_at: null }],
     pairing_codes: [{ code: MOCK_PAIR_CODE, household_id: HB, organisation_id: ORG, created_at: now(), expires_at: days(30), used_at: null }],
     requests: [
-      R({ household_id: HA, category: 'kapper', text: '[VOORBEELD] Graag de kapper aan huis volgende week.', status: 'ingepland', quote_amount: 28, partner_name: 'Kapper Nadia (voorbeeld)', partner_id: 'p-nadia', scheduled_at: days(3), created_at: days(-4) }),
-      R({ household_id: HA, category: 'klusjes', text: '[VOORBEELD] De kraan in de keuken lekt.', status: 'offerte_gevraagd', preferred_slots: [{ start: days(2) }, { start: days(4) }], created_at: days(-1) }),
-      R({ household_id: HA, category: 'vervoer', text: '[VOORBEELD] Vervoer naar de dokter.', status: 'klaar', quote_amount: 12, partner_name: 'Minder Mobielen Centrale (voorbeeld)', scheduled_at: days(-2), created_at: days(-6) }),
-      R({ household_id: HB, category: 'IT', text: '[VOORBEELD] Mijn televisie vindt geen zenders meer.', status: 'nieuw', created_at: days(-0.2), ai_suggestion: { category: 'IT', method: 'trefwoorden', confidence: 0.6, notes: [] } })
+      R({ id: 'req-seed-kapper', household_id: HA, category: 'kapper', text: '[VOORBEELD] Graag de kapper aan huis volgende week.', status: 'ingepland', quote_amount: 28, partner_name: 'Kapper Nadia (voorbeeld)', partner_id: 'p-nadia', scheduled_at: dayAt(3, 10, 30), created_at: dayAt(-4, 10, 0) }),
+      R({ id: 'req-seed-sifon', household_id: HA, category: 'klusjes', text: '[VOORBEELD] Lekkende sifon onder de gootsteen herstellen.', status: 'wacht_op_goedkeuring', quote_amount: 65, quote_note: '1 uur werk + nieuwe sifon (voorbeeld)', partner_name: 'Klusjesdienst Karel (voorbeeld)', partner_id: 'p-karel', created_at: dayAt(-1, 14, 15) }),
+      R({ id: 'req-seed-kraan', household_id: HA, category: 'klusjes', text: '[VOORBEELD] De kraan in de keuken lekt.', status: 'offerte_gevraagd', preferred_slots: [{ start: dayAt(2, 10, 0) }, { start: dayAt(4, 14, 0) }], created_at: dayAt(-1, 9, 30) }),
+      R({ id: 'req-seed-vervoer', household_id: HA, category: 'vervoer', text: '[VOORBEELD] Vervoer naar de dokter.', status: 'klaar', quote_amount: 12, partner_name: 'Minder Mobielen Centrale (voorbeeld)', scheduled_at: dayAt(-2, 11, 0), created_at: dayAt(-6, 9, 0) }),
+      R({ id: 'req-seed-tv', household_id: HB, category: 'IT', text: '[VOORBEELD] Mijn televisie vindt geen zenders meer.', status: 'nieuw', created_at: dayAt(0, 9, 15), ai_suggestion: { category: 'IT', method: 'trefwoorden', confidence: 0.6, notes: [] } })
     ],
     partners: pSeed.partners,
     partner_availability_blocks: pSeed.partner_availability_blocks,
     partner_confirmations: pSeed.partner_confirmations,
     approvals: [], events: [], emergency_events: [], monthly_billing: []
   };
-  db.events.push({ id: uid(), organisation_id: ORG, household_id: HA, request_id: null, kind: 'info', audience: 'all', message: 'Testmodus gestart met fictieve voorbeeldgegevens.', created_by: null, created_at: now() });
+  db.events.push(
+    { id: uid(), organisation_id: ORG, household_id: HA, request_id: 'req-seed-sifon', kind: 'goedkeuring_nodig', audience: 'all', message: 'Goedkeuring nodig: [VOORBEELD] Lekkende sifon onder de gootsteen herstellen. – € 65', created_by: MOCK_USERS.coordinator, created_at: dayAt(-1, 14, 30) },
+    { id: uid(), organisation_id: ORG, household_id: HA, request_id: null, kind: 'info', audience: 'all', message: 'Testmodus gestart met fictieve voorbeeldgegevens.', created_by: null, created_at: dayAt(-2, 9, 0) }
+  );
   return db;
 }
 
@@ -199,7 +204,7 @@ export function createMockApi() {
         partnerConfirmations: coord ? (db.partner_confirmations || []).filter((x) => x.organisation_id === profile.organisation_id).sort((a, b) => b.created_at.localeCompare(a.created_at)) : []
       });
     },
-    async createRequest({ household_id, category, text, audio, preferred_slots }) {
+    async createRequest({ household_id, category, text, audio, preferred_slots, preferred_note }) {
       const p = me();
       if (!p) fail('Niet ingelogd');
       if (p.role !== 'coordinator' && p.household_id !== household_id) fail('Geen toegang');
@@ -208,7 +213,7 @@ export function createMockApi() {
       const slots = Array.isArray(preferred_slots) ? preferred_slots.filter((s) => s && s.start).slice(0, 2) : [];
       const r = { id: uid(), household_id, organisation_id: hh(household_id).organisation_id, created_by: p.id, category: category || 'anders', text: text || null,
         audio_path, audio_data, status: 'nieuw', ai_suggestion: null, quote_amount: null, quote_note: null, partner_name: null, partner_id: null, scheduled_at: null,
-        preferred_slots: slots, approved_amount: null, approved_at: null, is_example: false, created_at: now(), updated_at: now() };
+        preferred_slots: slots, preferred_note: String(preferred_note || '').trim().slice(0, 200) || null, cancelled_at: null, approved_amount: null, approved_at: null, is_example: false, created_at: now(), updated_at: now() };
       db.requests.unshift(r);
       event({ organisation_id: r.organisation_id, household_id, request_id: r.id, kind: 'aanvraag', message: 'Nieuwe vraag (' + CAT_LABEL[r.category] + '): ' + short(r) });
       save('requests');
@@ -267,6 +272,66 @@ export function createMockApi() {
       if (!(p.role === 'coordinator' || (p.role === 'family' && p.household_id === household_id))) fail('Geen toegang');
       if (!(amount >= 0)) fail('Ongeldig bedrag');
       hh(household_id).monthly_budget = amount; save('households');
+    },
+    async setApprovalLimit(household_id, amount) {
+      const p = me();
+      if (!(p.role === 'coordinator' || (p.role === 'family' && p.household_id === household_id))) fail('Geen toegang');
+      if (!(amount >= 0) || amount > 10000) fail('Ongeldig bedrag');
+      const h = hh(household_id);
+      h.approval_limit = amount;
+      event({ organisation_id: h.organisation_id, household_id: h.id, kind: 'limiet', message: p.full_name + ' stelde de goedkeuringslimiet in op ' + eur(amount) + '.' });
+      save('households');
+    },
+    async unpairTablet(profile_id) {
+      const p = me();
+      const target = db.profiles.find((x) => x.id === profile_id && x.role === 'senior');
+      if (!target) fail('Gekoppelde tablet niet gevonden');
+      if (!(p.role === 'coordinator' && target.organisation_id === p.organisation_id) && !(p.role === 'family' && target.household_id === p.household_id)) {
+        fail('Geen toegang om deze tablet te ontkoppelen');
+      }
+      db.profiles = db.profiles.filter((x) => x.id !== target.id);
+      event({ organisation_id: target.organisation_id, household_id: target.household_id, kind: 'tablet', message: 'Tablet van ' + target.full_name + ' ontkoppeld door ' + p.full_name + '.' });
+      save('profiles');
+    },
+    async cancelRequest(request_id, reason) {
+      const p = me();
+      const r = db.requests.find((x) => x.id === request_id);
+      if (!r || !p || !canSee(r.household_id)) fail('Geen toegang tot deze aanvraag');
+      if (['klaar', 'doorverwezen'].includes(r.status)) fail('Deze vraag is al afgerond of geannuleerd');
+      r.status = 'doorverwezen';
+      r.scheduled_at = null;
+      r.cancelled_at = now();
+      r.updated_at = now();
+      const cleanReason = String(reason || '').trim().slice(0, 300);
+      event({ organisation_id: r.organisation_id, household_id: r.household_id, request_id: r.id, kind: 'geannuleerd',
+        message: p.full_name + ' annuleerde: "' + short(r) + '"' + (cleanReason ? ' (' + cleanReason + ').' : '.') });
+      save('requests');
+      return structuredClone(r);
+    },
+    async requestReschedule(request_id, note) {
+      const p = me();
+      const r = db.requests.find((x) => x.id === request_id);
+      if (!r || !p || !(p.role === 'coordinator' || (p.role === 'family' && r.household_id === p.household_id))) fail('Geen toegang tot deze aanvraag');
+      if (r.status !== 'ingepland') fail('Alleen een ingeplande afspraak kan verzet worden');
+      const cleanNote = String(note || '').trim().slice(0, 200);
+      r.status = 'nieuw';
+      r.scheduled_at = null;
+      if (cleanNote) r.preferred_note = cleanNote;
+      r.updated_at = now();
+      event({ organisation_id: r.organisation_id, household_id: r.household_id, request_id: r.id, kind: 'verzetten',
+        message: p.full_name + ' vraagt om "' + short(r) + '" te verzetten' + (cleanNote ? ': ' + cleanNote : '.') });
+      save('requests');
+      return structuredClone(r);
+    },
+    async sendHouseholdMessage(organisation_id, household_id, request_id, message) {
+      const p = me();
+      if (!p || p.role !== 'coordinator') fail('Alleen coördinator');
+      const clean = String(message || '').trim().slice(0, 500);
+      if (!clean) fail('Typ eerst een bericht');
+      const ev = { organisation_id, household_id, request_id: request_id || null, kind: 'bericht', audience: 'all', message: 'Bericht van team: ' + clean };
+      event(ev);
+      save('events');
+      return ev;
     },
     async createHousehold(h) {
       const p = me(); if (p.role !== 'coordinator') fail('Alleen coördinator');

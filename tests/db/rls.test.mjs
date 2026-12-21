@@ -261,5 +261,35 @@ ok(accRes.d.status === 'geaccepteerd' && new Date(accRes.d.accepted_slot).toISOS
 const reqAfterAcc = await db.query('select status, partner_name, scheduled_at from requests where id=$1', [okReq.id]);
 ok(reqAfterAcc.rows[0].status === 'ingepland' && reqAfterAcc.rows[0].partner_name === 'Kapper Nadia (test)', 'na acceptatie staat de opdracht automatisch op Ingepland met partner en tijdstip');
 
+console.log('\nUX-verbeteringen (limiet, ontkoppelen, annuleren, verzetten, teambericht)');
+await as('famA', () => q('select set_household_approval_limit($1, 75)', [HA]));
+const limAfter = await db.query('select approval_limit from households where id=$1', [HA]);
+ok(Number(limAfter.rows[0].approval_limit) === 75, 'familie A kan eigen goedkeuringslimiet aanpassen via RPC');
+ok(!!(await as('famB', () => fails(() => q('select set_household_approval_limit($1, 200)', [HA])))), 'familie B kan de limiet van huishouden A niet aanpassen');
+ok(!!(await as('seniorA', () => fails(() => q('select set_household_approval_limit($1, 200)', [HA])))), 'oudere kan de goedkeuringslimiet niet aanpassen');
+await as('famA', () => q('select set_household_approval_limit($1, 40)', [HA]));
+
+// Oudere kan eigen open vraag annuleren, maar niet die van een ander huishouden
+const [sReq] = await as('seniorA', () => q("insert into requests (household_id, category, text) values ($1, 'kapper', 'Toch niet nodig') returning id", [HA]));
+const [sCan] = await as('seniorA', () => q("select * from cancel_request($1, 'Zelf opgelost')", [sReq.id]));
+ok(sCan.status === 'doorverwezen' && !!sCan.cancelled_at, 'oudere kan eigen open vraag annuleren via RPC');
+ok(!!(await as('famB', () => fails(() => q("select * from cancel_request($1, null)", [okReq.id])))), 'familie B kan geen vraag van huishouden A annuleren');
+
+// Familie kan ingeplande afspraak verzetten
+const [resched] = await as('famA', () => q("select * from request_reschedule($1, 'Liever donderdagvoormiddag')", [okReq.id]));
+ok(resched.status === 'nieuw' && resched.scheduled_at === null && resched.preferred_note === 'Liever donderdagvoormiddag', 'familie A kan een ingeplande afspraak vragen te verzetten');
+
+// Coördinator kan bericht naar familie en oudere sturen (audience = 'all')
+await as('coord', () => q("insert into events (organisation_id, household_id, request_id, kind, message, audience) values ($1, $2, $3, 'bericht', 'Bericht van team: Kapper komt donderdag om 10:30.', 'all')", [ORG1, HA, okReq.id]));
+const famMsgs = await as('famA', () => q("select message from events where kind = 'bericht' and request_id = $1", [okReq.id]));
+ok(famMsgs.length === 1 && famMsgs[0].message.includes('10:30'), 'familie ziet teambericht bij aanvraag');
+
+// Familie kan gekoppelde tablet van eigen huishouden ontkoppelen (niet die van een ander huishouden of familie-profiel)
+ok(!!(await as('famA', () => fails(() => q('select unpair_tablet($1)', [U.famA])))), 'unpair_tablet weigert niet-senior profielen');
+ok(!!(await as('famB', () => fails(() => q('select unpair_tablet($1)', [U.seniorA])))), 'familie B kan tablet van huishouden A niet ontkoppelen');
+await as('famA', () => q('select unpair_tablet($1)', [U.seniorA]));
+const seniorGone = await db.query('select id from profiles where id=$1', [U.seniorA]);
+ok(seniorGone.rows.length === 0, 'familie A kan gekoppelde tablet van het eigen huishouden ontkoppelen');
+
 console.log('\n' + pass + ' geslaagd, ' + fail + ' mislukt');
 process.exit(fail ? 1 : 0);

@@ -48,7 +48,7 @@ export async function createSupabaseApi(cfg) {
       ]);
       return { org, households, requests, approvals, events, emergencies, billing, profiles, invitations, codes, partners, partnerBlocks, partnerConfirmations };
     },
-    async createRequest({ household_id, category, text, audio, preferred_slots }) {
+    async createRequest({ household_id, category, text, audio, preferred_slots, preferred_note }) {
       let audio_path = null;
       if (audio) {
         const ext = (audio.type || '').includes('mp4') ? 'm4a' : (audio.type || '').includes('ogg') ? 'ogg' : 'webm';
@@ -57,6 +57,7 @@ export async function createSupabaseApi(cfg) {
       }
       const payload = { household_id, category: category || 'anders', text: text || null, audio_path };
       if (Array.isArray(preferred_slots) && preferred_slots.length) payload.preferred_slots = preferred_slots.slice(0, 2);
+      if (preferred_note && String(preferred_note).trim()) payload.preferred_note = String(preferred_note).trim().slice(0, 200);
       const row = must(await sb.from('requests').insert(payload).select().single());
       this.runIntake(row.id).catch(() => {}); // voorstel op de achtergrond; mag mislukken
       return row;
@@ -69,6 +70,15 @@ export async function createSupabaseApi(cfg) {
     async triggerEmergency(household_id) { return must(await sb.from('emergency_events').insert({ household_id }).select().single()); },
     async setEmergencyStatus(id, status) { return must(await sb.from('emergency_events').update({ status }).eq('id', id).select().single()); },
     async setBudget(household_id, amount) { must(await sb.rpc('set_household_budget', { p_household: household_id, p_amount: amount })); },
+    async setApprovalLimit(household_id, amount) { must(await sb.rpc('set_household_approval_limit', { p_household: household_id, p_amount: amount })); },
+    async unpairTablet(profile_id) { must(await sb.rpc('unpair_tablet', { p_profile: profile_id })); },
+    async cancelRequest(request_id, reason) { return must(await sb.rpc('cancel_request', { p_request: request_id, p_reason: reason || null })); },
+    async requestReschedule(request_id, note) { return must(await sb.rpc('request_reschedule', { p_request: request_id, p_note: note || null })); },
+    async sendHouseholdMessage(organisation_id, household_id, request_id, message) {
+      const clean = String(message || '').trim().slice(0, 500);
+      if (!clean) throw new Error('Typ eerst een bericht');
+      return must(await sb.from('events').insert({ organisation_id, household_id, request_id: request_id || null, kind: 'bericht', message: 'Bericht van team: ' + clean, audience: 'all' }).select().single());
+    },
     async createHousehold(h) { return must(await sb.from('households').insert(h).select().single()); },
     async updateHousehold(id, patch) { return must(await sb.from('households').update(patch).eq('id', id).select().single()); },
     async invite(inv) { return must(await sb.from('invitations').insert(inv).select().single()); },

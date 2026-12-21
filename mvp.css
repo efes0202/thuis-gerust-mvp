@@ -180,3 +180,84 @@ ul.plain li:first-child{border-top:none}
 .conf-result h2{margin:0 0 8px;font-size:17px;display:flex;align-items:center;gap:6px}
 
 .partner-blocks .row{display:inline-flex;gap:10px;align-items:center}
+
+
+/* ---------- UX v2: tweeledig inlogscherm ---------- */
+.login-card.login-wide{max-width:860px;width:100%}
+.login-split{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}
+.login-pane{padding:18px;border:1px solid var(--line);border-radius:16px;background:#faf8f4;display:flex;flex-direction:column;gap:8px}
+.login-pane-senior{background:#f3f7f4;border-color:#c6dfd0}
+.login-pane .h-tab{margin:0 0 4px}
+@media (max-width:740px){.login-split{grid-template-columns:1fr}}
+
+/* ---------- UX v2: oudere (75+ leesbaarheid, groepen, detail, annuleren) ---------- */
+.s-group{margin-bottom:16px}
+.s-group-title{font-size:15px;text-transform:uppercase;letter-spacing:.04em;color:#475569;margin:0 0 8px 4px;font-weight:800}
+.s-card-list{padding:0;overflow:hidden}
+.req-item-btn{width:100%;text-align:left;background:#fff;border:0;border-bottom:1px solid var(--line);padding:14px 16px;display:flex;align-items:center;gap:10px;cursor:pointer;font:inherit;color:inherit;transition:background .15s}
+.req-item-btn:last-child{border-bottom:0}
+.req-item-btn:hover,.req-item-btn:focus-visible{background:#faf7f0;outline:none}
+.req-item-btn.req-appt{background:#f4f7ff}
+.req-item-btn.req-appt:hover{background:#eaf0ff}
+.req-item-main{flex:1;min-width:0}
+.req-chev{font-size:26px;color:#64748b;line-height:1;flex-shrink:0}
+.s-appt-when{display:flex;align-items:center;gap:6px;font-size:16px;color:#1e3a8a;margin-bottom:6px;flex-wrap:wrap}
+.s-appt-when .i{width:18px;height:18px;flex-shrink:0}
+.req-meta-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.s-badge{display:inline-flex;align-items:center;padding:5px 12px;border-radius:999px;font-size:14px;font-weight:800;line-height:1.25}
+.s-badge.tone-new{background:#fef3c7;color:#92400e}
+.s-badge.tone-quote{background:#e0f2fe;color:#075985}
+.s-badge.tone-wait{background:#ffedd5;color:#9a3412}
+.s-badge.tone-plan{background:#e0e7ff;color:#312e81}
+.s-badge.tone-done{background:#dcfce7;color:#166534}
+.s-badge.tone-muted{background:#f1f5f9;color:#475569}
+.s-cat-lbl{font-size:14px;color:#475569;font-weight:600}
+.s-next{margin:8px 0 0;font-size:15px;line-height:1.4;color:#334155}
+.s-next-lg{font-size:16px;font-weight:500}
+.s-detail{display:flex;flex-direction:column;gap:14px}
+.s-detail-status{padding-bottom:12px;border-bottom:1px solid var(--line)}
+.s-appt-box{background:#eef2ff;border:1px solid #c7d2fe;border-radius:14px;padding:12px 14px;color:#1e1b4b}
+.s-appt-box p{margin:6px 0 0;font-size:16px;line-height:1.5}
+.s-detail-row{display:flex;flex-direction:column;gap:2px}
+.s-detail-lbl{font-size:13px;text-transform:uppercase;letter-spacing:.03em;color:#64748b;font-weight:700}
+.s-detail-val{margin:0;font-size:17px;line-height:1.45}
+.s-cancel-btn{margin-top:6px;border-color:#fca5a5;color:#991b1b}
+.s-cancel-confirm{background:#fef2f2;border:1px solid #fecaca;border-radius:14px;padding:14px}
+.s-cancel-confirm p{margin:0 0 10px;font-size:16px;color:#7f1d1d}
+.s-cancel-btns{display:flex;flex-direction:column;gap:8px}
+.big-btn.danger,.dbtn.danger{background:#c4161c;color:#fff;border-color:#c4161c}
+.big-btn.danger:hover,.dbtn.danger:hover{background:#9f1217}
+.voice-fallback{margin-top:14px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.req-msg-team{background:#f5f7ff;border-left:4px solid #6366f1;padding-left:12px}
+
+/* ---------- UX v2: planbord wrapping, drawer bericht & goedkeuring, facturatie details ---------- */
+.kcard{min-width:0;overflow:hidden}
+.kcard .kc-text,.kcard .kc-due,.kcard .tag{overflow-wrap:anywhere;word-break:break-word;white-space:normal}
+.kc-due{display:flex;align-items:flex-start;gap:5px;min-width:0}
+.kc-due .i{flex-shrink:0;margin-top:2px}
+.kc-due span{min-width:0;flex:1}
+.dr-msg-sec{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.dr-msg-sec h3{display:flex;align-items:center;gap:6px;margin:0 0 4px;font-size:15px}
+.dr-msg-form{display:flex;gap:8px;margin:8px 0 10px}
+.dr-msg-form input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font:inherit}
+.appr-pending-note{padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;font-size:14px;margin-bottom:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.bill-detail-row td{background:#faf8f4;padding:8px 14px 12px;border-top:0}
+.bill-items{font-size:13px}
+.bill-items ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.bill-items li{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px dashed #e5e0d8}
+.bill-items li:last-child{border-bottom:0}
+
+/* ---------- UX v2: familie vertrouwen, budget-waarschuwing, verzetten/annuleren, limiet ---------- */
+.budget-alert{display:flex;align-items:flex-start;gap:12px;padding:12px 16px;margin-bottom:16px;border-radius:14px;background:#fef2f2;border:1px solid #fca5a5;color:#7f1d1d;font-size:14px;line-height:1.45}
+.budget-alert .em-ico{flex-shrink:0;color:#c4161c;margin-top:2px}
+.b-limit-edit{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.req-row-wrap{border-bottom:1px solid var(--line);padding:4px 0}
+.req-row-wrap:last-child{border-bottom:0}
+.req-row-wrap .req-row{border-bottom:0}
+.fam-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tag.trust-tag{background:#eefbf3;color:#166534;border:1px solid #bbf7d0}
+.tag.dc-tag{background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe}
+.fam-req-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:0 0 8px 46px}
+.inline-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}
+.inline-confirm input{padding:6px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;min-width:210px}
+.danger-link{color:#b91c1c}

@@ -3,7 +3,7 @@
 
 export const STATUSES = ['nieuw', 'offerte_gevraagd', 'wacht_op_goedkeuring', 'ingepland', 'klaar', 'doorverwezen'];
 export const STATUS_LABEL = {
-  nieuw: 'Nieuw', offerte_gevraagd: 'Offerte gevraagd', wacht_op_goedkeuring: 'Wacht op goedkeuring familie',
+  nieuw: 'Nieuw', offerte_gevraagd: 'Offerte aangevraagd', wacht_op_goedkeuring: 'Wacht op goedkeuring familie',
   ingepland: 'Ingepland', klaar: 'Klaar', doorverwezen: 'Doorverwezen'
 };
 export const STATUS_COLOR = {
@@ -15,6 +15,7 @@ export const CAT_LABEL = {
   IT: 'IT-hulp', kapper: 'Kapper', klusjes: 'Klusjes', vervoer: 'Vervoer', poetsen: 'Poetsen',
   maaltijd: 'Maaltijd', administratie: 'Administratie', anders: 'Andere vraag'
 };
+export const DIENSTENCHEQUES_CATS = ['poetsen'];
 export const WEEKDAYS = [
   { n: 1, short: 'ma', label: 'Maandag' },
   { n: 2, short: 'di', label: 'Dinsdag' },
@@ -33,6 +34,32 @@ export const CONFIRM_STATUS_LABEL = {
   ingetrokken: 'Ingetrokken'
 };
 export const DEFAULT_LIMIT = 40;
+
+// Eenvoudige, geruststellende statuslabels in gewone taal voor de oudere (75+).
+export function seniorStatusInfo(req, fmtDateTime) {
+  if (req.cancelled_at) {
+    return { label: 'Geannuleerd', next: 'Deze vraag is geannuleerd.', tone: 'muted' };
+  }
+  switch (req.status) {
+    case 'nieuw':
+      return { label: 'Ontvangen', next: 'Ons team bekijkt je vraag en belt je op.', tone: 'new' };
+    case 'offerte_gevraagd':
+      return { label: 'Prijs aangevraagd', next: 'We vragen eerst een prijs op. Je hoeft niets te doen.', tone: 'quote' };
+    case 'wacht_op_goedkeuring':
+      return { label: 'Familie kijkt mee', next: 'Je familie bekijkt de prijs en laat ons iets weten.', tone: 'wait' };
+    case 'ingepland': {
+      const when = req.scheduled_at && fmtDateTime ? fmtDateTime(req.scheduled_at) : '';
+      const who = req.partner_name || 'Onze partner';
+      const next = when ? who + ' komt langs op ' + when + '.' : who + ' is ingepland. We bezorgen je nog het juiste uur.';
+      return { label: 'Afspraak staat vast', next, tone: 'plan' };
+    }
+    case 'klaar':
+      return { label: 'Afgerond', next: 'Deze vraag is helemaal afgehandeld.', tone: 'done' };
+    case 'doorverwezen':
+    default:
+      return { label: 'Doorgegeven', next: 'We hebben je vraag doorgegeven.', tone: 'muted' };
+  }
+}
 
 // Trefwoorden: zelfde lijst als supabase/functions/_shared/categorize.ts (hou ze gelijk).
 const RULES = [

@@ -113,6 +113,31 @@ export function eur(v) {
   return '€ ' + n.toLocaleString('nl-BE', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
 }
 
+export const MEETUP_NOTE_PREFIX = 'bijeenkomst:';
+export function isMeetupRequest(req) {
+  return String(req?.preferred_note || '').startsWith(MEETUP_NOTE_PREFIX)
+    || /Inschrijving bijeenkomst:/i.test(String(req?.text || ''));
+}
+export function meetupIdOf(req) {
+  const note = String(req?.preferred_note || '');
+  return note.startsWith(MEETUP_NOTE_PREFIX) ? note.slice(MEETUP_NOTE_PREFIX.length) : '';
+}
+
+// Voorbeeldactiviteiten voor ouderen. Geen aparte tabel: inschrijven loopt via een gewone aanvraag.
+export function seniorMeetups(now = new Date()) {
+  const at = (days, h, m = 0) => {
+    const d = new Date(now.getTime() + days * 864e5);
+    d.setHours(h, m, 0, 0);
+    return d.toISOString();
+  };
+  return [
+    { id: 'koffie-borgerhout', title: 'Koffiemoment', what: 'Samen koffie drinken en rustig bijpraten met buren.', when: at(2, 14, 0), place: 'Buurthuis, Borgerhout (Antwerpen)', price: 'Gratis', transport: true, example: true },
+    { id: 'kaart-deurne', title: 'Kaartnamiddag', what: 'Kaarten en een babbel, op eigen tempo.', when: at(4, 14, 30), place: 'Dienstencentrum, Deurne (Antwerpen)', price: 'Gratis', transport: true, example: true },
+    { id: 'wandel-rivierenhof', title: 'Wandeling', what: 'Korte, rustige wandeling in het park.', when: at(6, 10, 0), place: 'Rivierenhof, Deurne (Antwerpen)', price: 'Gratis', transport: false, example: true },
+    { id: 'info-online', title: 'Infosessie veilig online', what: 'Uitleg over gsm, itsme en oplichting, in gewone taal.', when: at(8, 10, 30), place: 'Bibliotheek, Antwerpen', price: 'Gratis', transport: true, example: true }
+  ];
+}
+
 export function monthKey(d) { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0'); }
 export function monthStart(key) { return key + '-01'; }
 
@@ -121,6 +146,48 @@ export function monthSpend(requests, householdId, key) {
   const items = requests.filter(r => r.household_id === householdId && (r.status === 'ingepland' || r.status === 'klaar')
     && num(r.quote_amount) !== null && monthKey(r.scheduled_at || r.created_at) === key);
   return { items, total: items.reduce((s, r) => s + num(r.quote_amount), 0) };
+}
+
+// Status in gewone taal op het facturenoverzicht van de oudere.
+export function seniorCostStatus(req) {
+  if (req.cancelled_at) return 'Geannuleerd';
+  if (req.status === 'wacht_op_goedkeuring') return 'Wacht op goedkeuring';
+  if (req.status === 'klaar') return 'Afgerond';
+  if (req.status === 'ingepland' && isApproved(req)) return 'Goedgekeurd';
+  if (req.status === 'ingepland') return 'Ingepland';
+  if (req.status === 'offerte_gevraagd') return 'Prijs aangevraagd';
+  if (req.status === 'doorverwezen') return 'Doorgegeven';
+  return 'Ontvangen';
+}
+
+const BILL_STATUS_LABEL = { open: 'Nog niet betaald', verstuurd: 'Factuur verstuurd', betaald: 'Betaald' };
+export function billStatusLabel(status) { return BILL_STATUS_LABEL[status] || status || 'Nog geen factuur'; }
+
+// Kostenregels die de oudere mag zien: diensten met een prijs, of een status waarin een prijs speelt.
+export function seniorCostLines(requests, householdId) {
+  return (requests || []).filter((r) => r.household_id === householdId && !r.cancelled_at && (
+    num(r.quote_amount) !== null || ['wacht_op_goedkeuring', 'ingepland', 'klaar'].includes(r.status)
+  )).sort((a, b) => String(b.scheduled_at || b.created_at || '').localeCompare(String(a.scheduled_at || a.created_at || '')));
+}
+
+// Totaaloverzicht voor de oudere: deze maand, totaal van ingeplande en afgeronde diensten, verwachte kosten, open factuur.
+export function seniorSpendOverview(requests, billing, householdId, key) {
+  const month = monthSpend(requests, householdId, key);
+  const counted = (requests || []).filter((r) => r.household_id === householdId && !r.cancelled_at
+    && (r.status === 'ingepland' || r.status === 'klaar') && num(r.quote_amount) !== null);
+  const expectedItems = (requests || []).filter((r) => r.household_id === householdId && !r.cancelled_at
+    && ['offerte_gevraagd', 'wacht_op_goedkeuring'].includes(r.status) && num(r.quote_amount) !== null);
+  const bill = (billing || []).find((x) => x.household_id === householdId && String(x.month).slice(0, 7) === key) || null;
+  const openAmount = bill && bill.status !== 'betaald' ? (num(bill.total_amount) ?? 0) : 0;
+  return {
+    month,
+    total: counted.reduce((s, r) => s + num(r.quote_amount), 0),
+    expected: expectedItems.reduce((s, r) => s + num(r.quote_amount), 0),
+    expectedItems,
+    bill,
+    openAmount,
+    lines: seniorCostLines(requests, householdId)
+  };
 }
 
 // RFC 5545 .ics-agendabestand (zonder externe bibliotheek, minimale persoonsgegevens)

@@ -180,6 +180,11 @@ const famBill = await as('famA', () => q('select payment_link from monthly_billi
 ok(famBill.length === 1, 'familie A ziet de eigen maandfactuur met betaallink');
 const famBBill = await as('famB', () => q('select id from monthly_billing'));
 ok(famBBill.length === 0, 'familie B ziet de factuur van A niet');
+const seniorBill = await as('seniorA', () => q('select total_amount, status from monthly_billing'));
+ok(seniorBill.length === 1 && Number(seniorBill[0].total_amount) === 93, 'oudere ziet de maandfactuur van het eigen huishouden');
+const seniorBillW = await as('seniorA', () => q("update monthly_billing set status='betaald' where household_id=$1 returning id", [HA]));
+const billStill = await as('coord', () => q('select status from monthly_billing where household_id=$1', [HA]));
+ok(seniorBillW.length === 0 && billStill[0].status !== 'betaald', 'oudere kan een factuur niet wijzigen');
 const famBillW = await as('famA', () => fails(() => q("insert into monthly_billing (household_id, month, total_amount) values ($1, '2026-01-01', 1)", [HA])));
 ok(!!famBillW, 'familie kan geen facturen aanmaken');
 const badLink = await as('coord', () => fails(() => q("insert into monthly_billing (household_id, month, payment_link) values ($1, '2026-02-01', 'javascript:alert(1)')", [HA])));

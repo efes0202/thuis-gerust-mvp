@@ -1,7 +1,7 @@
 // Testmodus (?mock=1): alles in deze browser (localStorage), met FICTIEVE voorbeeldgegevens.
 // Bootst dezelfde regels na als de database-triggers en RLS, zodat je de flows kan doorklikken zonder Supabase.
 // Meerdere tabbladen zien elkaars wijzigingen "live" via het storage-event.
-import { categorize, canMoveTo, canRequestPartnerConfirmation, STATUS_LABEL, CAT_LABEL, eur, num } from './rules.js';
+import { categorize, canMoveTo, canRequestPartnerConfirmation, STATUS_LABEL, CAT_LABEL, eur, num, monthKey } from './rules.js';
 
 const KEY = 'thuis-gerust-mvp-mock-v2';
 const SESSION = 'thuis-gerust-mvp-mock-user';
@@ -61,22 +61,69 @@ function seed() {
     invitations: [{ id: uid(), organisation_id: ORG, household_id: HB, email: 'nieuw@voorbeeld.test', role: 'family', full_name: 'Nieuw familielid (fictief)', created_at: now(), accepted_at: null }],
     pairing_codes: [{ code: MOCK_PAIR_CODE, household_id: HB, organisation_id: ORG, created_at: now(), expires_at: days(30), used_at: null }],
     requests: [
-      R({ id: 'req-seed-kapper', household_id: HA, category: 'kapper', text: '[VOORBEELD] Graag de kapper aan huis volgende week.', status: 'ingepland', quote_amount: 28, partner_name: 'Kapper Nadia (voorbeeld)', partner_id: 'p-nadia', scheduled_at: dayAt(3, 10, 30), created_at: dayAt(-4, 10, 0) }),
+      R({ id: 'req-seed-kapper', household_id: HA, category: 'kapper', text: '[VOORBEELD] Graag de kapper aan huis volgende week.', quote_note: '[VOORBEELD] Knippen aan huis, ongeveer 45 minuten.', status: 'ingepland', quote_amount: 28, partner_name: 'Kapper Nadia (voorbeeld)', partner_id: 'p-nadia', scheduled_at: dayAt(3, 10, 30), created_at: dayAt(-4, 10, 0) }),
       R({ id: 'req-seed-sifon', household_id: HA, category: 'klusjes', text: '[VOORBEELD] Lekkende sifon onder de gootsteen herstellen.', status: 'wacht_op_goedkeuring', quote_amount: 65, quote_note: '1 uur werk + nieuwe sifon (voorbeeld)', partner_name: 'Klusjesdienst Karel (voorbeeld)', partner_id: 'p-karel', created_at: dayAt(-1, 14, 15) }),
       R({ id: 'req-seed-kraan', household_id: HA, category: 'klusjes', text: '[VOORBEELD] De kraan in de keuken lekt.', status: 'offerte_gevraagd', preferred_slots: [{ start: dayAt(2, 10, 0) }, { start: dayAt(4, 14, 0) }], created_at: dayAt(-1, 9, 30) }),
       R({ id: 'req-seed-vervoer', household_id: HA, category: 'vervoer', text: '[VOORBEELD] Vervoer naar de dokter.', status: 'klaar', quote_amount: 12, partner_name: 'Minder Mobielen Centrale (voorbeeld)', scheduled_at: dayAt(-2, 11, 0), created_at: dayAt(-6, 9, 0) }),
+      R({ id: 'req-seed-poetsen', household_id: HA, category: 'poetsen', text: '[VOORBEELD] Poetsen van de woonkamer.', status: 'klaar', quote_amount: 36, partner_name: 'Poetsdienst Voorbeeld (fictief)', scheduled_at: dayAt(-5, 9, 0), created_at: dayAt(-8, 9, 0) }),
       R({ id: 'req-seed-tv', household_id: HB, category: 'IT', text: '[VOORBEELD] Mijn televisie vindt geen zenders meer.', status: 'nieuw', created_at: dayAt(0, 9, 15), ai_suggestion: { category: 'IT', method: 'trefwoorden', confidence: 0.6, notes: [] } })
     ],
     partners: pSeed.partners,
     partner_availability_blocks: pSeed.partner_availability_blocks,
     partner_confirmations: pSeed.partner_confirmations,
-    approvals: [], events: [], emergency_events: [], monthly_billing: []
+    approvals: [], events: [], emergency_events: [], monthly_billing: [{
+      id: 'bill-seed-maria', household_id: HA, organisation_id: ORG, month: monthKey(new Date()) + '-01',
+      total_amount: 76, payment_link: null, status: 'open',
+      note: '[VOORBEELD] Voorbeeldfactuur, geen echte betaling.', updated_at: now()
+    }]
   };
   db.events.push(
     { id: uid(), organisation_id: ORG, household_id: HA, request_id: 'req-seed-sifon', kind: 'goedkeuring_nodig', audience: 'all', message: 'Goedkeuring nodig: [VOORBEELD] Lekkende sifon onder de gootsteen herstellen. – € 65', created_by: MOCK_USERS.coordinator, created_at: dayAt(-1, 14, 30) },
+    { id: 'ev-seed-kapper', organisation_id: ORG, household_id: HA, request_id: 'req-seed-kapper', kind: 'bericht', audience: 'all', message: '[VOORBEELD] Bericht van team: Kapper Nadia komt langs om 10:30. De prijs is € 28.', created_by: MOCK_USERS.coordinator, created_at: dayAt(-3, 16, 0) },
     { id: uid(), organisation_id: ORG, household_id: HA, request_id: null, kind: 'info', audience: 'all', message: 'Testmodus gestart met fictieve voorbeeldgegevens.', created_by: null, created_at: dayAt(-2, 9, 0) }
   );
   return db;
+}
+
+// Bestaande demo-opslag krijgt de nieuwe voorbeeldregels erbij, zonder eigen wijzigingen te wissen.
+function ensureSeniorDemo(s) {
+  let changed = false;
+  const kapper = (s.requests || []).find((r) => r.id === 'req-seed-kapper');
+  if (kapper && !kapper.quote_note) {
+    kapper.quote_note = '[VOORBEELD] Knippen aan huis, ongeveer 45 minuten.';
+    changed = true;
+  }
+  if (kapper && !(s.requests || []).some((r) => r.id === 'req-seed-poetsen')) {
+    s.requests.push({
+      id: 'req-seed-poetsen', organisation_id: kapper.organisation_id, household_id: kapper.household_id, created_by: null,
+      category: 'poetsen', text: '[VOORBEELD] Poetsen van de woonkamer.', audio_path: null, status: 'klaar',
+      quote_amount: 36, quote_note: null, partner_name: 'Poetsdienst Voorbeeld (fictief)', partner_id: null,
+      scheduled_at: dayAt(-5, 9, 0), preferred_slots: [], preferred_note: null, cancelled_at: null,
+      approved_amount: null, approved_at: null, is_example: true, ai_suggestion: null,
+      created_at: dayAt(-8, 9, 0), updated_at: now()
+    });
+    changed = true;
+  }
+  if (kapper && !(s.events || []).some((e) => e.id === 'ev-seed-kapper' || e.request_id === 'req-seed-kapper')) {
+    s.events = s.events || [];
+    s.events.unshift({
+      id: 'ev-seed-kapper', organisation_id: kapper.organisation_id, household_id: kapper.household_id,
+      request_id: 'req-seed-kapper', kind: 'bericht', audience: 'all',
+      message: '[VOORBEELD] Bericht van team: Kapper Nadia komt langs om 10:30. De prijs is € 28.',
+      created_by: MOCK_USERS.coordinator, created_at: dayAt(-3, 16, 0)
+    });
+    changed = true;
+  }
+  if (kapper && !(s.monthly_billing || []).some((b) => b.household_id === kapper.household_id && String(b.month).slice(0, 7) === monthKey(new Date()))) {
+    s.monthly_billing = s.monthly_billing || [];
+    s.monthly_billing.push({
+      id: 'bill-seed-maria', household_id: kapper.household_id, organisation_id: kapper.organisation_id,
+      month: monthKey(new Date()) + '-01', total_amount: 76, payment_link: null, status: 'open',
+      note: '[VOORBEELD] Voorbeeldfactuur, geen echte betaling.', updated_at: now()
+    });
+    changed = true;
+  }
+  return changed;
 }
 
 export function createMockApi() {
@@ -93,6 +140,7 @@ export function createMockApi() {
           s.partner_confirmations = pSeed.partner_confirmations;
           localStorage.setItem(KEY, JSON.stringify(s));
         }
+        if (ensureSeniorDemo(s)) localStorage.setItem(KEY, JSON.stringify(s));
         return s;
       }
     } catch (e) {}

@@ -229,6 +229,48 @@ ul.plain li:first-child{border-top:none}
 .big-btn.danger:hover,.dbtn.danger:hover{background:#9f1217}
 .voice-fallback{margin-top:14px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .req-msg-team{background:#f5f7ff;border-left:4px solid #6366f1;padding-left:12px}
+.req-item-btn{min-height:76px;padding:16px}
+.req-open-hint{display:block;margin-top:8px;font-size:15px;font-weight:700;color:#1e3a8a}
+.s-home-appts{display:flex;flex-direction:column;gap:10px;margin:0 0 14px}
+.s-home-appt{width:100%;text-align:left;border:2px solid #c7d2fe;background:#f4f7ff;border-radius:18px;padding:14px 16px;min-height:108px;display:flex;flex-direction:column;gap:4px;cursor:pointer;font:inherit;color:#1e1b4b}
+.s-home-appt:hover,.s-home-appt:focus-visible{background:#eaf0ff;outline:3px solid #6366f1;outline-offset:2px}
+.s-home-appt-kicker{display:flex;align-items:center;gap:6px;font-size:15px;font-weight:800;color:#312e81}
+.s-home-appt-kicker .i{width:18px;height:18px}
+.s-home-appt-when{font-size:22px;font-weight:800;line-height:1.2}
+.s-home-appt-what{font-size:17px;line-height:1.35}
+.s-home-appt-go{margin-top:4px;font-size:16px;font-weight:800;color:#1e3a8a}
+.s-detail-msg{margin:8px 0 0;font-size:17px;line-height:1.4}
+.s-detail-msg span{display:block;margin-top:2px;font-size:14px;color:#64748b}
+.s-dc-note{margin:0;font-size:16px;line-height:1.4;background:#eff6ff;border-radius:12px;padding:10px 12px;color:#1e3a8a}
+.s-demo-label{margin:0 0 10px;font-size:15px;font-weight:700;color:#6b4a05;background:#fbf6ea;border:1px solid #f0e4c6;border-radius:12px;padding:8px 10px}
+.s-bill-sum{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 12px}
+.s-bill-sum div{background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 14px;min-height:84px}
+.s-bill-sum span{display:block;font-size:15px;font-weight:700;color:#475569}
+.s-bill-sum b{display:block;margin-top:4px;font-size:26px;line-height:1.15;font-weight:800;color:#1c1917}
+.s-bill-invoice{font-size:17px;line-height:1.4;margin:0 0 8px}
+.s-bill-help,.s-bill-fine{font-size:15px;line-height:1.4;color:#475569}
+.s-bill-row{width:100%;text-align:left;background:#fff;border:0;border-bottom:1px solid var(--line);padding:14px 16px;min-height:88px;display:flex;align-items:center;gap:10px;cursor:pointer;font:inherit;color:inherit}
+.s-bill-row:last-child{border-bottom:0}
+.s-bill-row:hover,.s-bill-row:focus-visible{background:#faf7f0;outline:none}
+.s-bill-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.s-bill-main b{font-size:17px;line-height:1.3}
+.s-bill-main span{font-size:15px;color:#475569;line-height:1.3}
+.s-bill-status{font-weight:700;color:#1e3a8a !important}
+.s-bill-amt{font-size:18px;font-weight:800;white-space:nowrap}
+.s-tile-bills .t-title{font-size:21px}
+.s-home-meets{display:flex;flex-direction:column;gap:10px;margin:16px 0 8px}
+.s-meet-list{display:flex;flex-direction:column;gap:10px}
+.s-meet-card{width:100%;text-align:left;border:2px solid #f0d7b8;background:#fffaf3;border-radius:18px;padding:14px 16px;min-height:112px;display:flex;flex-direction:column;gap:4px;cursor:pointer;font:inherit;color:#3f2a14}
+.s-meet-card:hover,.s-meet-card:focus-visible{background:#fff4e6;outline:3px solid #c2410c;outline-offset:2px}
+.s-meet-demo{font-size:13px;font-weight:800;color:#6b4a05}
+.s-meet-title{font-size:22px;font-weight:800;line-height:1.2}
+.s-meet-when{display:flex;align-items:center;gap:6px;font-size:17px;font-weight:700}
+.s-meet-when .i{width:18px;height:18px}
+.s-meet-place{font-size:16px;line-height:1.35}
+.s-meet-signed,.s-meet-signed-lg{font-size:16px;font-weight:800;color:#166534}
+.s-meet-transport{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:700;min-height:48px}
+.s-meet-transport input{width:26px;height:26px}
+.senior .tile{min-height:112px}
 
 /* ---------- UX v2: planbord wrapping, drawer bericht & goedkeuring, facturatie details ---------- */
 .kcard{min-width:0;overflow:hidden}

@@ -1,7 +1,9 @@
 // Thuis Gerust MVP – frontend zonder build-stap. Werkt met Supabase (config.js) of in testmodus (?mock=1).
 import { STATUSES, STATUS_LABEL, STATUS_COLOR, CATEGORIES, CAT_LABEL, DIENSTENCHEQUES_CATS, WEEKDAYS, WEEKDAY_LABEL, CONFIRM_STATUS_LABEL,
   seniorStatusInfo, canMoveTo, canRequestPartnerConfirmation, needsApproval, isApproved,
-  limitOf, eur, monthKey, monthStart, monthSpend, num, buildIcs } from './rules.js';
+  limitOf, eur, monthKey, monthStart, monthSpend, num, buildIcs,
+  seniorCostStatus, billStatusLabel, seniorSpendOverview,
+  seniorMeetups, isMeetupRequest, meetupIdOf, MEETUP_NOTE_PREFIX } from './rules.js';
 
 const cfg = window.THUIS_GERUST_CONFIG || {};
 const params = new URLSearchParams(location.search);
@@ -22,7 +24,8 @@ function readDemo() { try { const r = sessionStorage.getItem(DEMO_KEY); return [
 function writeDemo(role) { try { if (role) sessionStorage.setItem(DEMO_KEY, role); else sessionStorage.removeItem(DEMO_KEY); } catch (e) {} }
 const S = { user: null, profile: null, data: null };
 const ui = {
-  senior: 'home', seniorReqId: null, seniorCancelConfirm: false, askCat: null, sent: null,
+  senior: 'home', seniorReqId: null, seniorBack: 'mine', seniorCancelConfirm: false, askCat: null, sent: null,
+  meetId: null, meetBack: 'meets', meetLeaveConfirm: false, meetTransport: false,
   famTab: 'overzicht', famCancelId: null, famRescheduleId: null, famUnpairId: null,
   page: 'bord', drawer: null, month: monthKey(new Date()),
   loginStep: 'email', loginEmail: '', hhFilter: '', q: '', lastCode: null, sos: null, rec: null,
@@ -301,6 +304,49 @@ function seniorStatusBadge(r) {
   const info = seniorStatusInfo(r, fmtDT);
   return '<span class="s-badge tone-' + esc(info.tone) + '">' + esc(info.label) + '</span>';
 }
+function meetupSignup(requests, meetId) {
+  return (requests || []).find((r) => !r.cancelled_at && meetupIdOf(r) === meetId) || null;
+}
+function seniorMeetCard(a, requests, back) {
+  const signed = !!meetupSignup(requests, a.id);
+  return '<button type="button" class="s-meet-card" data-meet="' + esc(a.id) + '" data-back="' + esc(back) + '">' +
+    (a.example ? '<span class="s-meet-demo">Voorbeeld (demo) · Antwerpen</span>' : '') +
+    '<span class="s-meet-title">' + esc(a.title) + '</span>' +
+    '<span class="s-meet-when">' + SVG.cal + ' ' + esc(fmtDT(a.when)) + '</span>' +
+    '<span class="s-meet-place">' + esc(a.place) + ' · ' + esc(a.price) + '</span>' +
+    (signed ? '<span class="s-meet-signed">Je bent ingeschreven</span>' : '') +
+    '<span class="s-home-appt-go">Tik om de bijeenkomst te bekijken <span aria-hidden="true">›</span></span>' +
+    '</button>';
+}
+function seniorMeets(requests) {
+  const list = seniorMeetups();
+  return subHead('Bijeenkomsten') +
+    '<p class="s-lead">Activiteiten en samenkomsten voor ouderen. Tik op een bijeenkomst voor de details en om je in te schrijven.</p>' +
+    '<p class="s-demo-label">Voorbeeldactiviteiten (demo) in Antwerpen — geen echte inschrijving bij een externe organisatie.</p>' +
+    '<div class="s-meet-list" id="seniorMeetList">' + list.map((a) => seniorMeetCard(a, requests, 'meets')).join('') + '</div>';
+}
+function seniorMeetDetail(requests) {
+  const a = seniorMeetups().find((x) => x.id === ui.meetId);
+  const back = ui.meetBack || 'meets';
+  if (!a) { ui.senior = 'meets'; return seniorMeets(requests); }
+  const signed = meetupSignup(requests, a.id);
+  return '<div class="s-head"><button class="back" data-go="' + esc(back) + '">' + SVG.back + ' ' + (back === 'home' ? 'Terug' : 'Bijeenkomsten') + '</button></div>' +
+    '<h1 class="s-title">' + esc(a.title) + '</h1>' +
+    (a.example ? '<p class="s-demo-label">Voorbeeld (demo) · Antwerpen</p>' : '') +
+    '<div class="s-card s-detail" id="seniorMeetDetail">' +
+    '<div class="s-detail-row"><span class="s-detail-lbl">Wat</span><p class="s-detail-val">' + esc(a.what) + '</p></div>' +
+    '<div class="s-detail-row"><span class="s-detail-lbl">Datum en uur</span><p class="s-detail-val"><b>' + esc(fmtDT(a.when)) + '</b></p></div>' +
+    '<div class="s-detail-row"><span class="s-detail-lbl">Locatie of buurt</span><p class="s-detail-val">' + esc(a.place) + '</p></div>' +
+    '<div class="s-detail-row"><span class="s-detail-lbl">Prijs</span><p class="s-detail-val"><b>' + esc(a.price) + '</b></p></div>' +
+    '<div class="s-detail-row"><span class="s-detail-lbl">Vervoer</span><p class="s-detail-val">' + (a.transport ? 'Vervoer kan geregeld worden. Het team neemt contact op.' : 'Voor deze activiteit is geen vervoer voorzien.') + '</p></div>' +
+    (signed
+      ? (ui.meetLeaveConfirm
+        ? '<div class="s-cancel-confirm" id="meetLeaveBox"><p><b>Wil je je afmelden voor deze bijeenkomst?</b></p><div class="s-cancel-btns"><button class="big-btn danger" id="meetLeaveYes">Ja, ik meld me af</button><button class="big-btn ghost" id="meetLeaveNo">Nee, ik blijf ingeschreven</button></div></div>'
+        : '<p class="s-meet-signed-lg">Je bent ingeschreven.</p><button class="big-btn ghost" id="meetLeave">Ik meld me af</button>')
+      : (a.transport ? '<label class="s-meet-transport"><input type="checkbox" id="meetTransport"' + (ui.meetTransport ? ' checked' : '') + '> Ik wil graag vervoer</label>' : '') +
+        '<button class="big-btn primary" id="meetJoin">Ik schrijf me in</button>') +
+    '</div>';
+}
 function seniorMine(mine) {
   if (!mine.length) return subHead('Mijn vragen') + '<p class="s-lead">Je hebt nog geen vragen gesteld.</p>';
   const upcoming = mine.filter((r) => r.status === 'ingepland')
@@ -309,12 +355,13 @@ function seniorMine(mine) {
   const done = mine.filter((r) => ['klaar', 'doorverwezen'].includes(r.status));
   const renderItem = (r, isAppt) => {
     const info = seniorStatusInfo(r, fmtDT);
-    return '<button type="button" class="req-item-btn' + (isAppt ? ' req-appt' : '') + '" data-req-detail="' + r.id + '">' +
+    return '<button type="button" class="req-item-btn' + (isAppt ? ' req-appt' : '') + '" data-req-detail="' + r.id + '" data-back="mine">' +
       '<div class="req-item-main">' +
       (isAppt && r.scheduled_at ? '<div class="s-appt-when">' + SVG.cal + ' <b>' + esc(fmtDT(r.scheduled_at)) + '</b>' + (r.partner_name ? ' · ' + esc(r.partner_name) : '') + '</div>' : '') +
       '<div class="req-text">' + esc(r.text || 'Spraakbericht') + '</div>' +
       '<div class="req-meta-row">' + seniorStatusBadge(r) + '<span class="s-cat-lbl">' + esc(CAT_LABEL[r.category]) + '</span></div>' +
       '<p class="s-next">' + esc(info.next) + '</p>' +
+      '<span class="req-open-hint">' + (isAppt ? 'Tik om de afspraak te bekijken' : 'Tik om de vraag te bekijken') + '</span>' +
       '</div><span class="req-chev" aria-hidden="true">›</span></button>';
   };
   let html = subHead('Mijn vragen');
@@ -331,29 +378,79 @@ function seniorMine(mine) {
 }
 function seniorDetail(mine) {
   const r = mine.find((x) => x.id === ui.seniorReqId);
-  if (!r) { ui.senior = 'mine'; return seniorMine(mine); }
+  const back = ui.seniorBack || 'mine';
+  const backLabel = back === 'home' ? 'Terug' : back === 'bills' ? 'Facturen' : 'Mijn vragen';
+  if (!r) { ui.senior = back === 'bills' ? 'bills' : 'mine'; return back === 'bills' ? seniorBills() : seniorMine(mine); }
   const info = seniorStatusInfo(r, fmtDT);
-  const canCancel = !['klaar', 'doorverwezen'].includes(r.status);
-  return '<div class="s-head"><button class="back" data-go="mine">' + SVG.back + ' Mijn vragen</button></div>' +
+  const canCancel = !['klaar', 'doorverwezen'].includes(r.status) && !r.cancelled_at;
+  const msgs = (S.data?.events || []).filter((e) => e.request_id === r.id).slice(0, 12);
+  const agreed = r.quote_note || (r.status === 'ingepland' || r.status === 'klaar' ? (r.text || 'Spraakbericht') : '');
+  return '<div class="s-head"><button class="back" data-go="' + esc(back) + '">' + SVG.back + ' ' + esc(backLabel) + '</button></div>' +
     '<h1 class="s-title">' + esc(CAT_LABEL[r.category]) + '</h1>' +
     '<div class="s-card s-detail">' +
     '<div class="s-detail-status">' + seniorStatusBadge(r) + '<p class="s-next s-next-lg">' + esc(info.next) + '</p></div>' +
-    (r.status === 'ingepland' ? '<div class="s-appt-box"><b>Geplande afspraak</b><p>' +
-      (r.scheduled_at ? SVG.cal + ' <b>' + esc(fmtDT(r.scheduled_at)) + '</b><br>' : '') +
+    (r.status === 'ingepland' || r.scheduled_at ? '<div class="s-appt-box"><b>' + (r.status === 'ingepland' ? 'Geplande afspraak' : 'Afspraak') + '</b><p>' +
+      (r.scheduled_at ? SVG.cal + ' <b>' + esc(fmtDT(r.scheduled_at)) + '</b><br>' : 'Het uur volgt nog.<br>') +
       (r.partner_name ? 'Wie komt langs: <b>' + esc(r.partner_name) + '</b><br>' : '') +
-      (num(r.quote_amount) !== null ? 'Prijs: <b>' + eur(r.quote_amount) + '</b>' : '') + '</p></div>' : '') +
+      (num(r.quote_amount) !== null ? 'Prijs: <b>' + eur(r.quote_amount) + '</b>' : 'De prijs volgt nog.') + '</p></div>' : '') +
+    (agreed ? '<div class="s-detail-row"><span class="s-detail-lbl">Wat is afgesproken</span><p class="s-detail-val">' + esc(agreed) + '</p></div>' : '') +
     '<div class="s-detail-row"><span class="s-detail-lbl">Jouw vraag</span><p class="s-detail-val">' + esc(r.text || 'Spraakbericht') + '</p></div>' +
     '<div class="s-detail-row"><span class="s-detail-lbl">Ingediend op</span><p class="s-detail-val">' + esc(fmtDT(r.created_at)) + '</p></div>' +
     (r.preferred_note ? '<div class="s-detail-row"><span class="s-detail-lbl">Voorkeursmoment</span><p class="s-detail-val">' + esc(r.preferred_note) + '</p></div>' : '') +
-    (num(r.quote_amount) !== null && r.status !== 'ingepland' ? '<div class="s-detail-row"><span class="s-detail-lbl">Prijs</span><p class="s-detail-val"><b>' + eur(r.quote_amount) + '</b></p></div>' : '') +
+    (num(r.quote_amount) !== null ? '<div class="s-detail-row"><span class="s-detail-lbl">Prijs of offerte</span><p class="s-detail-val"><b>' + eur(r.quote_amount) + '</b>' +
+      (isApproved(r) ? ' · goedgekeurd door je familie' : r.status === 'wacht_op_goedkeuring' ? ' · je familie moet dit nog bekijken' : '') + '</p></div>' : '') +
+    (DIENSTENCHEQUES_CATS.includes(r.category) ? '<p class="s-dc-note">Voor deze hulp kan je bij een erkende partner vaak betalen met dienstencheques.</p>' : '') +
+    '<div class="s-detail-row" id="seniorDetailMsgs"><span class="s-detail-lbl">Berichten van team en familie</span>' +
+      (msgs.length ? msgs.map((e) => '<p class="s-detail-msg">' + esc(e.message) + '<span>' + esc(fmtDT(e.created_at)) + '</span></p>').join('')
+        : '<p class="s-detail-val">Nog geen berichten bij deze vraag.</p>') + '</div>' +
     (canCancel ? (ui.seniorCancelConfirm
       ? '<div class="s-cancel-confirm" id="seniorCancelBox"><p><b>Weet je zeker dat je deze vraag wil annuleren?</b></p><div class="s-cancel-btns"><button class="big-btn danger" id="seniorCancelYes">Ja, annuleer mijn vraag</button><button class="big-btn ghost" id="seniorCancelNo">Nee, laat staan</button></div></div>'
       : '<button class="big-btn ghost s-cancel-btn" id="seniorCancelReq">Vraag annuleren</button>') : '') +
     '</div>';
 }
+function seniorHomeAppts(upcoming) {
+  if (!upcoming.length) return '';
+  const sorted = upcoming.slice().sort((a, b) => (a.scheduled_at || '').localeCompare(b.scheduled_at || ''));
+  return '<section class="s-home-appts" aria-label="Komende afspraken">' + sorted.map((r) =>
+    '<button type="button" class="s-home-appt" data-req-detail="' + r.id + '" data-back="home">' +
+    '<span class="s-home-appt-kicker">' + SVG.cal + ' Komende afspraak</span>' +
+    '<span class="s-home-appt-when">' + esc(r.scheduled_at ? fmtDT(r.scheduled_at) : 'Uur volgt nog') + '</span>' +
+    '<span class="s-home-appt-what">' + esc(CAT_LABEL[r.category]) + (r.partner_name ? ' · ' + esc(r.partner_name) : '') + '</span>' +
+    '<span class="s-home-appt-go">Tik om de afspraak te bekijken <span aria-hidden="true">›</span></span>' +
+    '</button>').join('') + '</section>';
+}
+function seniorBills() {
+  const hh = hhById(S.profile.household_id) || (S.data?.households || [])[0] || {};
+  const key = monthKey(new Date());
+  const ov = seniorSpendOverview(S.data?.requests || [], S.data?.billing || [], S.profile.household_id, key);
+  const example = (S.data?.requests || []).some((r) => r.is_example) || (ov.bill && /voorbeeld/i.test(ov.bill.note || ''));
+  const billLine = ov.bill
+    ? '<p class="s-bill-invoice">Maandfactuur ' + esc(fmtMonth(key)) + ': <b>' + eur(ov.bill.total_amount) + '</b> · ' + esc(billStatusLabel(ov.bill.status)) + '</p>'
+    : '<p class="s-bill-invoice">Nog geen maandfactuur voor ' + esc(fmtMonth(key)) + '. De diensten hieronder tellen al mee.</p>';
+  const rows = ov.lines.length ? ov.lines.map((r) =>
+    '<button type="button" class="s-bill-row" data-req-detail="' + r.id + '" data-back="bills">' +
+    '<span class="s-bill-main"><b>' + esc(r.text || CAT_LABEL[r.category] || 'Spraakbericht') + '</b>' +
+    '<span>' + esc(fmtDT(r.scheduled_at || r.created_at)) + (r.partner_name ? ' · ' + esc(r.partner_name) : '') + '</span>' +
+    '<span class="s-bill-status">' + esc(seniorCostStatus(r)) + (DIENSTENCHEQUES_CATS.includes(r.category) ? ' · Dienstencheques mogelijk' : '') + '</span></span>' +
+    '<span class="s-bill-amt">' + (num(r.quote_amount) !== null ? eur(r.quote_amount) : 'Prijs volgt') + '</span>' +
+    '<span class="req-chev" aria-hidden="true">›</span></button>').join('')
+    : '<p class="s-lead">Nog geen kosten om te tonen.</p>';
+  return subHead('Facturen & uitgaven') +
+    (example ? '<p class="s-demo-label">Voorbeeldgegevens (demo) — geen echte factuur.</p>' : '') +
+    '<div class="s-bill-sum" id="seniorBillSum">' +
+    '<div><span>Deze maand</span><b>' + eur(ov.month.total) + '</b></div>' +
+    '<div><span>Totaal</span><b>' + eur(ov.total) + '</b></div>' +
+    '<div><span>Nog verwacht</span><b>' + eur(ov.expected) + '</b></div>' +
+    '<div><span>Openstaande factuur</span><b>' + (ov.bill && ov.bill.status !== 'betaald' ? eur(ov.openAmount) : 'Geen') + '</b></div>' +
+    '</div>' + billLine +
+    '<p class="s-bill-help">Ingeplande en afgeronde diensten tellen mee bij “deze maand” en “totaal”. Een prijs die je familie nog moet bekijken, staat bij “nog verwacht”.</p>' +
+    '<h2 class="s-group-title">Per dienst</h2><div class="s-card s-card-list" id="seniorBillList">' + rows + '</div>' +
+    '<p class="fine s-bill-fine">Huishoudelijke hulp zoals poetsen kan bij erkende partners vaak met Vlaamse dienstencheques. Je familie betaalt de maandfactuur.</p>';
+}
 function renderSenior() {
   const p = S.profile, d = S.data || {};
-  const mine = (d.requests || []);
+  const allMine = (d.requests || []);
+  const mine = allMine.filter((r) => !isMeetupRequest(r));
   const upcoming = mine.filter((r) => r.status === 'ingepland');
   const openOnly = mine.filter((r) => ['nieuw', 'offerte_gevraagd', 'wacht_op_goedkeuring'].includes(r.status));
   const open = mine.filter((r) => !['klaar', 'doorverwezen'].includes(r.status));
@@ -369,21 +466,60 @@ function renderSenior() {
   else if (ui.senior === 'voice') inner = seniorVoice();
   else if (ui.senior === 'mine') inner = seniorMine(mine);
   else if (ui.senior === 'detail') inner = seniorDetail(mine);
+  else if (ui.senior === 'bills') inner = seniorBills();
+  else if (ui.senior === 'meets') inner = seniorMeets(allMine);
+  else if (ui.senior === 'meet') inner = seniorMeetDetail(allMine);
   else if (ui.senior === 'msgs') inner = subHead('Berichten') + '<div class="s-card">' + ((d.events || []).slice(0, 30).map((e) => '<div class="req-item' + (e.kind === 'bericht' ? ' req-msg-team' : '') + '">' + (e.kind === 'bericht' ? '<span class="s-badge tone-plan">Bericht van het team</span>' : '') + '<div class="req-text">' + esc(e.message) + '</div><div class="req-meta">' + esc(fmtDT(e.created_at)) + '</div></div>').join('') || '<p>Nog geen berichten.</p>') + '</div>';
   else if (ui.senior === 'sent') inner = '<div class="sent-box anim"><div class="sent-ico">' + SVG.check + '</div><h1 class="s-title">Je vraag is verstuurd</h1><p class="s-lead">We nemen contact met je op. Je familie ziet je vraag ook.</p><button class="big-btn primary" data-go="home">Terug naar start</button></div>';
-  else inner = '<div class="s-top"><span class="s-brand"><span class="logo-dot"></span> Thuis Gerust</span>' + (DEMO ? '<button class="linkbtn" id="logout">Uitloggen</button>' : '') + '<span class="avatar">' + esc(initials(p.full_name)) + '</span></div>' +
+  else {
+    const spend = seniorSpendOverview(mine, d.billing || [], p.household_id, monthKey(new Date()));
+    inner = '<div class="s-top"><span class="s-brand"><span class="logo-dot"></span> Thuis Gerust</span>' + (DEMO ? '<button class="linkbtn" id="logout">Uitloggen</button>' : '') + '<span class="avatar">' + esc(initials(p.full_name)) + '</span></div>' +
     '<div class="greet anim"><p class="hello">Dag ' + esc(p.full_name) + '</p><p class="ask">Waarmee kunnen we helpen?</p></div>' +
+    seniorHomeAppts(upcoming.filter((r) => !r.cancelled_at)) +
     '<div class="tiles anim">' +
     '<button class="tile primary" data-go="voice"><span class="ico">' + SVG.mic + '</span><span><span class="t-title">Spreek je vraag in</span><span class="t-sub">Druk en praat</span></span></button>' +
     '<button class="tile" data-go="ask"><span class="ico">' + SVG.chat + '</span><span><span class="t-title">Typ een vraag</span><span class="t-sub">Kies wat je nodig hebt</span></span></button>' +
     '<button class="tile" data-go="mine"><span class="ico">' + SVG.cal + '</span>' + (open.length ? '<span class="badge">' + open.length + '</span>' : '') + '<span><span class="t-title">Mijn vragen</span><span class="t-sub">' + esc(mineSub) + '</span></span></button>' +
+    '<button class="tile" data-go="meets"><span class="ico">' + SVG.users + '</span><span><span class="t-title">Bijeenkomst</span><span class="t-sub">Activiteiten in de buurt</span></span></button>' +
     '<button class="tile" data-go="msgs"><span class="ico">' + SVG.bell + '</span><span><span class="t-title">Berichten</span><span class="t-sub">Nieuws van familie en team</span></span></button>' +
-    '</div>';
+    '<button class="tile s-tile-bills" data-go="bills"><span class="ico">' + SVG.euro + '</span><span><span class="t-title">Facturen</span><span class="t-sub">' + esc(eur(spend.month.total) + ' deze maand') + '</span></span></button>' +
+    '</div>' +
+    '<section class="s-home-meets" aria-label="Bijeenkomsten"><h2 class="s-group-title">Bijeenkomsten</h2>' +
+    seniorMeetups().slice(0, 2).map((a) => seniorMeetCard(a, allMine, 'home')).join('') + '</section>';
+  }
   app.innerHTML = '<div class="senior-stage"><div class="phone"><div class="phone-screen senior" id="phoneScreen">' + inner + '</div>' +
     '<div class="sos-bar"><button class="sos-btn" id="sosBtn" aria-label="Noodknop: hulp nodig"><span class="sos-ico" aria-hidden="true">' + SVG.bell + '</span><span class="sos-txt"><b>HULP / Noodknop</b><span>Tik hier als je hulp nodig hebt</span></span></button>' +
     '<p class="sos-note">Geen erkend personenalarm · bij gevaar: bel 112</p></div></div></div>' + (ui.sos ? sosOverlay() : '');
   app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => { stopRec(); ui.senior = b.dataset.go; ui.askCat = null; ui.seniorCancelConfirm = false; render(); });
-  app.querySelectorAll('[data-req-detail]').forEach((b) => b.onclick = () => { ui.seniorReqId = b.dataset.reqDetail; ui.seniorCancelConfirm = false; ui.senior = 'detail'; render(); });
+  app.querySelectorAll('[data-req-detail]').forEach((b) => b.onclick = () => { ui.seniorReqId = b.dataset.reqDetail; ui.seniorBack = b.dataset.back || 'mine'; ui.seniorCancelConfirm = false; ui.senior = 'detail'; render(); });
+  app.querySelectorAll('[data-meet]').forEach((b) => b.onclick = () => { ui.meetId = b.dataset.meet; ui.meetBack = b.dataset.back || 'meets'; ui.meetLeaveConfirm = false; ui.meetTransport = false; ui.senior = 'meet'; render(); });
+  const meetTransport = document.getElementById('meetTransport');
+  if (meetTransport) meetTransport.onchange = () => { ui.meetTransport = meetTransport.checked; };
+  const meetJoin = document.getElementById('meetJoin');
+  if (meetJoin) meetJoin.onclick = async () => {
+    const a = seniorMeetups().find((x) => x.id === ui.meetId);
+    if (!a) return;
+    meetJoin.disabled = true;
+    const wantRide = !!(a.transport && (document.getElementById('meetTransport')?.checked || ui.meetTransport));
+    const text = (a.example ? '[VOORBEELD] ' : '') + 'Inschrijving bijeenkomst: ' + a.title + ' · ' + a.place + (wantRide ? ' · vervoer gevraagd' : '');
+    const res = await act(() => api.createRequest({
+      household_id: S.profile.household_id, category: 'anders', text,
+      preferred_note: MEETUP_NOTE_PREFIX + a.id, preferred_slots: [{ start: a.when }]
+    }), 'Je bent ingeschreven. Het team ziet je aanmelding.');
+    if (!res) meetJoin.disabled = false;
+  };
+  const meetLeave = document.getElementById('meetLeave');
+  if (meetLeave) meetLeave.onclick = () => { ui.meetLeaveConfirm = true; render(); };
+  const meetLeaveNo = document.getElementById('meetLeaveNo');
+  if (meetLeaveNo) meetLeaveNo.onclick = () => { ui.meetLeaveConfirm = false; render(); };
+  const meetLeaveYes = document.getElementById('meetLeaveYes');
+  if (meetLeaveYes) meetLeaveYes.onclick = async () => {
+    const signed = meetupSignup(S.data?.requests || [], ui.meetId);
+    if (!signed) return;
+    meetLeaveYes.disabled = true;
+    const res = await act(() => api.cancelRequest(signed.id, 'Afgemeld voor bijeenkomst'), 'Je bent afgemeld.');
+    if (res) ui.meetLeaveConfirm = false; else meetLeaveYes.disabled = false;
+  };
   const cReq = document.getElementById('seniorCancelReq');
   if (cReq) cReq.onclick = () => { ui.seniorCancelConfirm = true; render(); };
   const cNo = document.getElementById('seniorCancelNo');
@@ -392,7 +528,7 @@ function renderSenior() {
   if (cYes) cYes.onclick = async () => {
     cYes.disabled = true;
     const res = await act(() => api.cancelRequest(ui.seniorReqId), 'Je vraag is geannuleerd.');
-    if (res) { ui.seniorCancelConfirm = false; ui.senior = 'mine'; render(); } else cYes.disabled = false;
+    if (res) { ui.seniorCancelConfirm = false; ui.senior = ui.seniorBack === 'bills' ? 'bills' : 'mine'; render(); } else cYes.disabled = false;
   };
   const slo = document.getElementById('logout'); if (slo) slo.onclick = () => logout();
   document.getElementById('sosBtn').onclick = () => { ui.sos = { phase: 'count', left: 5 }; render(); startSosCountdown(); };

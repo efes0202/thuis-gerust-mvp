@@ -13,7 +13,7 @@ De klikbare demo (repo `thuis_gerust`, branch `design-v2`) blijft apart en ongew
 
 | Rol | Wat kan die persoon |
 |---|---|
-| **Oudere (tablet)** | Grote tegels: vraag typen (met categorie) of spraakbericht inspreken, “Mijn vragen”, berichten. Vaste noodbalk onderaan. Logt nooit in met een wachtwoord: de tablet wordt één keer gekoppeld met een koppelcode. Kan **niets** goedkeuren. |
+| **Oudere (tablet)** | Grote tegels: vraag typen (met categorie) of spraakbericht inspreken, “Mijn vragen”, “Bijeenkomst”, berichten, “Facturen”. Afspraken en bijeenkomsten zijn aanklikbaar. Bij een bijeenkomst ziet de oudere wat, wanneer, waar, prijs en vervoer, en kan zich inschrijven of afmelden. Vaste noodbalk onderaan. Logt nooit in met een wachtwoord: de tablet wordt één keer gekoppeld met een koppelcode. Kan **niets** goedkeuren. |
 | **Familie** | Live lijst van vragen, goedkeuren of weigeren met één tik boven de limiet (standaard € 40), maandoverzicht t.o.v. budget, maandfactuur met “Betaal via Mollie”, meldingen (realtime), koppelcode voor de tablet maken. |
 | **Coördinator** | Realtime planbord met 6 kolommen (Nieuw, Offerte gevraagd, Wacht op goedkeuring familie, Ingepland, Klaar, Doorverwezen), slepen of “Verplaats naar…”, offertebedrag, partner en datum invullen, intake-voorstel bevestigen, huishoudens en uitnodigingen beheren, koppelcodes, facturatie per maand, meldingen en interne notities. |
 
@@ -125,9 +125,9 @@ De app is statisch: elke statische host werkt. Voor GitHub Pages: publieke repo,
 ## Testen
 ```bash
 npm install
-npm run test:db         # 62 controles: migraties, triggers en RLS (PGlite)
-npm run test:unit       # trefwoorden frontend = Edge Function
-npm run test:e2e        # Playwright in testmodus; CHROME=/pad/naar/chrome, screenshots naar ../thuis-gerust-mvp-shots
+npm run test:db         # migraties, triggers en RLS (PGlite), inclusief factuurinzage voor de oudere
+npm run test:unit       # trefwoorden frontend = Edge Function, plus uitgavenoverzicht van de oudere
+npm run test:e2e        # Playwright in testmodus, inclusief aanklikbare afspraken en Facturen; CHROME=/pad/naar/chrome
 DENO=deno npm run test:functions   # Edge Function "intake" met Deno tegen een nagebootste API
 ```
 De database-test draait op PGlite met een minimale nabootsing van Supabase (`tests/db/supabase-stubs.sql`: `auth.uid()`, rollen, storage-tabel). Dat is geen echte Supabase: test na het opzetten ook één keer met echte accounts (zie checklist).
